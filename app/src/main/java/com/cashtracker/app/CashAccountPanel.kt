@@ -23,21 +23,14 @@ import kotlinx.coroutines.delay
     var account by remember{mutableStateOf(GoogleAccountSession.current(activity))}
     var busy by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
-    var accountPrivacy by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     fun login(){
         busy=true;message=""
         scope.launch{
             try{
                 val signed=GoogleAccountSession.signIn(activity)
-                account=signed;onChanged()
-                message=if(AppCoreInstallation.configured()){
-                    val saved=try{CashAccountReporter.register(activity,signed.email,true)}
-                        catch(e:kotlinx.coroutines.CancellationException){throw e}
-                        catch(_:Exception){false}
-                    if(saved)"تم تسجيل الدخول"
-                    else "تم تسجيل الدخول؛ لم يتأكد ربط الحساب. يمكنك إعادة المحاولة."
-                }else "تم تسجيل الدخول"
+                account=signed.account;onChanged()
+                message=if(signed.complete)"تم تسجيل الدخول" else "تم تسجيل الدخول، لكن لم يكتمل الاتصال. حاول تسجيل الدخول مرة أخرى لاحقًا."
             }
             catch(e:kotlinx.coroutines.CancellationException){throw e}
             catch(_:androidx.credentials.exceptions.GetCredentialCancellationException){message="تم إلغاء تسجيل الدخول"}
@@ -55,20 +48,12 @@ import kotlinx.coroutines.delay
                 CashGoogleAvatar(a)
                 Column(Modifier.weight(1f)){Text(a.name.ifBlank{a.email},style=MaterialTheme.typography.titleMedium);Text(a.email,style=MaterialTheme.typography.bodySmall)}
             }
-            if(AppCoreInstallation.configured()) OutlinedButton(enabled=!busy,onClick=::login,modifier=Modifier.fillMaxWidth()){Text("تأكيد حساب Google")}
             OutlinedButton(enabled=!busy,onClick=onStorage,modifier=Modifier.fillMaxWidth()){Text("إدارة التخزين والمزامنة")}
             OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch{try{withContext(Dispatchers.IO){GoogleAccountSession.signOut(activity)};account=null;onChanged();message="تم تسجيل الخروج؛ البيانات المحلية محفوظة"}catch(_:Exception){account=GoogleAccountSession.current(activity);onChanged();message="تعذر إكمال تسجيل الخروج"}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text("تسجيل الخروج / تبديل الحساب")}
         }
-        TextButton(enabled=!busy,onClick={accountPrivacy=true},modifier=Modifier.fillMaxWidth()){Text("سياسة الخصوصية")}
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
     }
-    if(accountPrivacy)CashAccountPrivacyDialog{accountPrivacy=false}
-}
-@Composable internal fun CashAccountPrivacyDialog(onDismiss:()->Unit){
-    AlertDialog(onDismissRequest=onDismiss,title={Text("سياسة الخصوصية")},
-        text={Text("عند تسجيل الدخول بحساب Google، يُسجّل اسمك وبريدك الموثّق في AppCore للتعريف بالحساب والدعم. لا يشمل ذلك بيانات التحصيل أو العملاء أو الصور. يمكنك التخطي والعمل دون حساب. لحذف سجل الحساب تواصل مع AppCore.web@gmail.com.")},
-        confirmButton={TextButton(onClick=onDismiss){Text("إغلاق")}})
 }
 @Composable internal fun CashStoragePanel(activity:ComponentActivity,onAccount:()->Unit){
     val scope=rememberCoroutineScope()

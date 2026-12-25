@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
                             CashLaunchSplash()
                             BackHandler { showSplash = false }
                         } else if(onboarding){
-                            CashWelcome(this@MainActivity,isForeground,scope){onboarding=false}
+                            CashWelcome(this@MainActivity,isForeground){onboarding=false}
                         } else {
                             CollectionEditor(updateSession,incoming,{consumeNotice()},isForeground) { dark = !dark; prefs.edit().putBoolean("dark",dark).apply() }
                             CashUpdateDialog(true,updateSession)

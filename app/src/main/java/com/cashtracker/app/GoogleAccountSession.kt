@@ -12,6 +12,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -24,6 +25,7 @@ internal object GoogleAccountSession {
     // Public OAuth web client from the supplied CashTracker registration in appcore-2026.
     private const val CLIENT="316863421809-fhjbra0e6d4vf10gnnc6bcj0rodvaegp.apps.googleusercontent.com"
     data class Account(val uid:String,val name:String,val email:String,val photo:String?)
+    data class SignInResult(val account:Account,val complete:Boolean)
     private fun prefs(c:Context)=c.getSharedPreferences("ct_google_identity",Context.MODE_PRIVATE)
     @Synchronized private fun auth(c:Context):FirebaseAuth{
         val app=FirebaseApp.getApps(c).firstOrNull{it.name==NAME}?:FirebaseApp.initializeApp(c.applicationContext,FirebaseApp.getInstance().options,NAME)
@@ -37,7 +39,7 @@ internal object GoogleAccountSession {
         }
         return Account(email.lowercase(java.util.Locale.ROOT),p.getString("name","").orEmpty(),email,p.getString("photo",null))
     }
-    suspend fun signIn(activity:ComponentActivity):Account{
+    suspend fun signIn(activity:ComponentActivity):SignInResult{
         val option=GetSignInWithGoogleOption.Builder(CLIENT).build()
         val result=CredentialManager.create(activity).getCredential(activity,GetCredentialRequest.Builder().addCredentialOption(option).build())
         val cred=result.credential
@@ -53,7 +55,14 @@ internal object GoogleAccountSession {
         val p=prefs(activity);val prev=p.getString("email",null)
         if(prev!=null&&!prev.equals(email,true))CashSyncPrefs.unlink(activity)
         check(p.edit().putString("email",email).putString("name",name).putString("photo",photo).commit())
-        return checkNotNull(current(activity))
+        val account=checkNotNull(current(activity))
+        // One explicit Google sign-in completes both the local session and the verified account registration.
+        val complete=!AppCoreInstallation.configured() || CashAccountSignInPolicy.register(
+            canAttempt={current(activity)?.email?.equals(account.email,true)==true},
+            attempt={CashAccountReporter.register(activity,account.email,true)},
+            pause={delay(1200)}
+        )
+        return SignInResult(account,complete)
     }
     /** Uses the already verified, isolated Google session; tokens never enter local preferences. */
     internal fun registryIdentityToken(c:Context,email:String):String {

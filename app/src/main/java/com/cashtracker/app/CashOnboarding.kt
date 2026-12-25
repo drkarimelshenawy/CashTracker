@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,7 +70,7 @@ internal object CashOnboardingPrefs {
     }
 }
 
-@Composable internal fun CashWelcome(activity:ComponentActivity,foreground:Boolean,reportScope:CoroutineScope,onComplete:()->Unit){
+@Composable internal fun CashWelcome(activity:ComponentActivity,foreground:Boolean,onComplete:()->Unit){
     val scope=rememberCoroutineScope()
     val finishInput=cashFinishInput()
     val repCodeFocus=remember{FocusRequester()}
@@ -80,10 +79,8 @@ internal object CashOnboardingPrefs {
         CashOnboardingPrefs.step(activity),AppCoreInstallation.enabled(activity)))}
     var message by remember{mutableStateOf("")}
     var busy by remember{mutableStateOf(false)}
-    var reportMessage by remember{mutableStateOf("")}
     var account by remember{mutableStateOf(GoogleAccountSession.current(activity))}
     var linked by remember{mutableStateOf(CashSyncPrefs.linked(activity))}
-    var accountPrivacy by remember{mutableStateOf(false)}
     var confirmDrive by remember{mutableStateOf(false)}
     var requestedDriveUid by rememberSaveable{mutableStateOf<String?>(null)}
     var settingsPending by rememberSaveable{mutableStateOf(false)}
@@ -152,23 +149,12 @@ internal object CashOnboardingPrefs {
     }
 
     fun signIn(){
-        busy=true;message="";reportMessage=""
+        busy=true;message=""
         scope.launch{
             try{
                 val signed=GoogleAccountSession.signIn(activity)
-                account=signed;linked=CashSyncPrefs.linked(activity)
-                message="تم تسجيل الدخول إلى حسابك."
-                // Registration follows an explicit successful Google sign-in only.
-                if(AppCoreInstallation.configured()){
-                    reportMessage="جارٍ تأكيد الحساب…"
-                    reportScope.launch {
-                        val saved=try{CashAccountReporter.register(activity,signed.email,true)}
-                            catch(e:CancellationException){throw e}
-                            catch(_:Exception){false}
-                        reportMessage=if(saved)"تم تأكيد الحساب."
-                        else "لم يتأكد ربط الحساب؛ يمكنك إعادة المحاولة من إعدادات الحساب."
-                    }
-                }
+                account=signed.account;linked=CashSyncPrefs.linked(activity)
+                message=if(signed.complete)"تم تسجيل الدخول إلى حسابك." else "تم تسجيل الدخول، لكن لم يكتمل الاتصال. يمكنك المحاولة لاحقًا."
             }catch(e:CancellationException){throw e}
             catch(_:androidx.credentials.exceptions.GetCredentialCancellationException){message="تم إلغاء تسجيل الدخول. يمكنك التخطي والمحاولة لاحقًا."}
             catch(_:Exception){message="تعذر تسجيل الدخول الآن. يمكنك التخطي والعمل دون إنترنت."}
@@ -258,7 +244,6 @@ internal object CashOnboardingPrefs {
                                 Text("ننصح بربط حساب Google الشخصي، لتسهيل استعادة بياناتك بعد ربط Drive. ويمكنك استخدام التطبيق دون حساب.")
                                 Button(enabled=!busy,onClick=::signIn,modifier=Modifier.fillMaxWidth()){Text("تسجيل الدخول باستخدام Google")}
                                 TextButton(enabled=!busy,onClick={go(CashOnboardingPolicy.REPRESENTATIVE)},modifier=Modifier.fillMaxWidth()){Text("تخطي الآن")}
-                                TextButton(enabled=!busy,onClick={accountPrivacy=true},modifier=Modifier.align(Alignment.CenterHorizontally)){Text("سياسة الخصوصية",style=MaterialTheme.typography.labelSmall)}
                             }else{
                                 DetailLine("الحساب",signed.email)
                                 if(linked){
@@ -269,7 +254,6 @@ internal object CashOnboardingPrefs {
                                     Button(enabled=!busy,onClick={confirmDrive=true},modifier=Modifier.fillMaxWidth()){Text("ربط Google Drive والمزامنة")}
                                     TextButton(enabled=!busy,onClick={go(CashOnboardingPolicy.REPRESENTATIVE)},modifier=Modifier.fillMaxWidth()){Text("متابعة بدون مزامنة")}
                                 }
-                                if(reportMessage.isNotBlank())Text(reportMessage,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                         else->{
@@ -294,7 +278,6 @@ internal object CashOnboardingPrefs {
             }
         }
     }
-    if(accountPrivacy)CashAccountPrivacyDialog{accountPrivacy=false}
     if(confirmDrive)AlertDialog(onDismissRequest={confirmDrive=false},
         title={Text("ربط Google Drive والمزامنة؟")},
         text={Text("قد تُرفع بيانات التحصيل والعملاء والمرفقات المحفوظة إلى حساب "+account?.email+". كلمة سر المزامنة اختيارية، ولن تُستبدل البيانات المتعارضة تلقائيًا.")},
