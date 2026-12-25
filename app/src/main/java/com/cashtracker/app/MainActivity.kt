@@ -23,6 +23,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -412,12 +416,12 @@ private fun CollectionEditor(toggleAppearance:()->Unit) {
         DateField("التاريخ",date.toString(),{date=LocalDate.parse(it)},true)
         }
         FormGroup("إضافة فاتورة وتحصيل") {
-        OutlinedTextField(customer, { customer = it }, label = { Text("اسم العميل") }, modifier = Modifier.fillMaxWidth())
-        if (customer.isNotBlank()) {
-            CatalogSearch.matches(customers, customer).filter { it.name != customer }.take(5).forEach { match ->
-                TextButton(onClick = { customer = match.name }) { Text(match.name) }
-            }
-        }
+        SmartCashCustomerField(customers, customer, { customer = it }, onAdd = { name ->
+            runCatching { customerStore.add(name) }.onSuccess { saved ->
+                customers = customerStore.read()
+                customer = saved.name
+            }.onFailure { error = "تعذر إضافة العميل، راجع الاسم" }.getOrNull()
+        })
         OutlinedTextField(number, { number = it }, label = { Text("رقم الفاتورة") }, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(amount, { amount = it }, label = { Text("قيمة الفاتورة") }, modifier = Modifier.weight(1f), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), singleLine = true)
@@ -584,6 +588,83 @@ private fun CollectionEditor(toggleAppearance:()->Unit) {
             }
         }else if(!cloudBusy){
             TextButton(onClick={if(section==4&&historyCustomer!=null)historyCustomer=null else section=if(section in listOf(2,6,8))5 else 3},modifier=Modifier.fillMaxWidth()){Text("رجوع")}
+        }
+    }
+}
+
+
+/**
+ * Adapted from HatchTracker's SmartCatalogField: the menu does not take
+ * keyboard focus; the arrow reveals the saved directory with an empty query.
+ * Explicit selection restores the saved customer name; CustomerStore retains
+ * the original customer's ID/code and prevents normalized duplicate names.
+ */
+@Composable
+private fun SmartCashCustomerField(
+    customers: List<Customer>,
+    query: String,
+    change: (String) -> Unit,
+    onAdd: (String) -> Customer?
+) {
+    var open by remember { mutableStateOf(false) }
+    var all by remember { mutableStateOf(false) }
+    var fieldWidth by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val normalized = CatalogSearch.normalize(query)
+    val exact = customers.firstOrNull { CatalogSearch.normalize(it.name) == normalized }
+    val matches = remember(customers, query, all) {
+        val term = if (all) "" else query.trim()
+        val names = CatalogSearch.matches(customers, term)
+        val codes = if (term.isBlank()) emptyList() else customers.filter {
+            it.code.isNotBlank() && it.code.contains(term, ignoreCase = true)
+        }.sortedBy { if (it.code.equals(term, ignoreCase = true)) 0 else 1 }
+        (codes + names).distinctBy { it.id }
+    }
+    Box(Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { value -> change(value); all = false; open = true },
+            label = { Text("العميل *") },
+            placeholder = { Text("اكتب الاسم أو الكود أو اختر") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().onSizeChanged { fieldWidth = it.width }
+                .onFocusChanged { focus ->
+                    if (!focus.isFocused) open = false
+                    else if (query.isBlank()) { all = true; open = true }
+                },
+            shape = RoundedCornerShape(14.dp),
+            trailingIcon = {
+                IconButton(onClick = { if (open && all) open = false else { all = true; open = true } }) {
+                    Text(if (open) "▴" else "▾", color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        )
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            properties = PopupProperties(focusable = false),
+            modifier = Modifier.then(if (fieldWidth > 0) Modifier.width(with(density) { fieldWidth.toDp() }) else Modifier)
+                .heightIn(max = 300.dp)
+        ) {
+            matches.take(100).forEach { match ->
+                DropdownMenuItem(
+                    text = { Column {
+                        Text(match.name, style = MaterialTheme.typography.bodyMedium)
+                        if (match.code.isNotBlank()) Text("الكود: " + match.code, style = MaterialTheme.typography.labelSmall)
+                    } },
+                    onClick = { change(match.name); open = false; all = false }
+                )
+            }
+            if (matches.size > 100) DropdownMenuItem(text = { Text("اكتب اسمًا أو كودًا لتضييق النتائج") }, onClick = { open = false })
+            if (!all && normalized.isNotEmpty() && exact == null && customers.none { it.code.isNotBlank() && it.code.equals(query.trim(), ignoreCase = true) }) {
+                DropdownMenuItem(
+                    text = { Text("إضافة «" + query.trim() + "»", color = MaterialTheme.colorScheme.primary) },
+                    onClick = { onAdd(query.trim())?.let { change(it.name); open = false; all = false } }
+                )
+            }
+            if (matches.isEmpty() && (all || normalized.isEmpty())) {
+                DropdownMenuItem(text = { Text("اكتب اسم العميل للإضافة") }, onClick = { open = false })
+            }
         }
     }
 }
