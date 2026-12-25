@@ -45,16 +45,16 @@ jobs:
             if [ -z "$CASHTRACKER_KEY_PASSWORD" ]; then export CASHTRACKER_KEY_PASSWORD="$CASHTRACKER_STORE_PASSWORD"; fi
             gradle :app:testDebugUnitTest :app:assembleRelease "${args[@]}" --stacktrace
             mkdir -p delivery
-            cp app/build/outputs/apk/release/app-release.apk delivery/CashTracker-1.0.6.apk
+            cp app/build/outputs/apk/release/app-release.apk delivery/CashTracker-1.0.7.apk
           else
             gradle :app:testDebugUnitTest :app:assembleRelease "${args[@]}" --stacktrace
             mkdir -p delivery
-            cp app/build/outputs/apk/release/app-release-unsigned.apk delivery/CashTracker-1.0.6-unsigned.apk
+            cp app/build/outputs/apk/release/app-release-unsigned.apk delivery/CashTracker-1.0.7-unsigned.apk
             cp "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar" delivery/
             cp "$ANDROID_HOME/build-tools/36.0.0/zipalign" delivery/
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: CashTracker-1.0.6-local-signing-bundle
+          name: CashTracker-1.0.7-local-signing-bundle
           path: delivery/
           if-no-files-found: error
