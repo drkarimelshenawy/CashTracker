@@ -2,9 +2,10 @@ package com.cashtracker.app
 
 import android.content.Context
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -90,33 +91,26 @@ internal class CashBulletinClient(context:Context){
     }
 }
 
-/** A short notice never displaces the dashboard's primary actions. Long notices open on demand. */
+/** Fixed single-line announcement directly below the home header. Only overflowing text loops. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable internal fun CashBulletinCard(bulletin:CashBulletin,cached:Boolean,onDismiss:()->Unit){
     var details by remember(bulletin.revision){mutableStateOf(false)}
-    var titleOverflow by remember(bulletin.revision){mutableStateOf(false)}
-    var bodyOverflow by remember(bulletin.revision){mutableStateOf(false)}
-    OutlinedCard(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),
-        colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface)){
-        Row(Modifier.fillMaxWidth().padding(start=10.dp,end=4.dp,top=7.dp,bottom=7.dp),
+    val line=remember(bulletin,cached){
+        (bulletin.title+" · "+bulletin.body+if(cached)" · آخر نسخة محفوظة" else "")
+            .replace(Regex("\\s+")," ").trim()
+    }
+    Surface(Modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.primaryContainer){
+        Row(Modifier.fillMaxWidth().heightIn(min=44.dp).padding(start=12.dp,end=4.dp),
             horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
-            Surface(shape=RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.primaryContainer){
-                Box(Modifier.size(36.dp),contentAlignment=Alignment.Center){
-                    Icon(painterResource(R.drawable.ct_notification),contentDescription="إعلان",
-                        modifier=Modifier.size(20.dp),tint=MaterialTheme.colorScheme.onPrimaryContainer)
-                }
-            }
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
-                Text(bulletin.title,style=MaterialTheme.typography.titleSmall,maxLines=1,
-                    overflow=TextOverflow.Ellipsis,onTextLayout={titleOverflow=it.hasVisualOverflow})
-                Text(bulletin.body,style=MaterialTheme.typography.bodySmall,maxLines=2,
-                    overflow=TextOverflow.Ellipsis,onTextLayout={bodyOverflow=it.hasVisualOverflow},
-                    color=MaterialTheme.colorScheme.onSurfaceVariant)
-                if(cached)Text("آخر نسخة محفوظة",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                if(titleOverflow||bodyOverflow)TextButton(onClick={details=true},
-                    contentPadding=PaddingValues(0.dp)){Text("عرض التفاصيل",style=MaterialTheme.typography.labelMedium)}
-            }
+            Icon(painterResource(R.drawable.ct_notification),contentDescription="إعلان",
+                modifier=Modifier.size(19.dp),tint=MaterialTheme.colorScheme.onPrimaryContainer)
+            Text(line,modifier=Modifier.weight(1f)
+                .clickable(onClickLabel="عرض تفاصيل الإعلان"){details=true}
+                .basicMarquee(iterations=Int.MAX_VALUE,repeatDelayMillis=0,initialDelayMillis=700,velocity=32.dp),
+                style=MaterialTheme.typography.bodySmall,maxLines=1,softWrap=false,overflow=TextOverflow.Clip,
+                color=MaterialTheme.colorScheme.onPrimaryContainer)
             IconButton(onClick=onDismiss,modifier=Modifier.semantics{contentDescription="إغلاق الإعلان"}){
-                Text("×",style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("×",style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.onPrimaryContainer)
             }
         }
     }
