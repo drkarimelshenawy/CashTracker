@@ -249,13 +249,13 @@ internal fun cashMoney(value: BigDecimal): String =
         val emerald=Color(0xFF70E0B6)
         val fraction=if(total.signum()>0)paid.divide(total,4,RoundingMode.HALF_UP).toFloat().coerceIn(0f,1f) else 0f
         Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),colors=CardDefaults.cardColors(containerColor=navy,contentColor=Color.White)){
-            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,color=Color.White)
                     Text("$count فاتورة",style=small,color=light)
                 }
                 Text("إجمالي السداد",style=small,color=light)
-                Text(cashMoney(paid),style=MaterialTheme.typography.headlineMedium.copy(fontSize=30.sp),fontWeight=FontWeight.Bold,color=Color.White)
+                Text(cashMoney(paid),style=MaterialTheme.typography.headlineMedium.copy(fontSize=28.sp),fontWeight=FontWeight.Bold,color=Color.White)
                 HorizontalDivider(color=Color(0xFF476177))
                 BoxWithConstraints(Modifier.fillMaxWidth()){
                     if(maxWidth<250.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.4f){
@@ -274,6 +274,34 @@ internal fun cashMoney(value: BigDecimal): String =
                 }
             }
         }
+    }
+}
+/** The two central tasks stay compact and equally reachable from home. */
+@Composable internal fun CashHomeActions(onAdd:()->Unit,onPrint:()->Unit){
+    BoxWithConstraints(Modifier.fillMaxWidth()){
+        val stacked=maxWidth<280.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f
+        if(stacked) Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            CashAddAction(Modifier.fillMaxWidth(),onAdd)
+            CashPrintAction(Modifier.fillMaxWidth(),onPrint)
+        } else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            CashAddAction(Modifier.weight(1f),onAdd)
+            CashPrintAction(Modifier.weight(1f),onPrint)
+        }
+    }
+}
+@Composable private fun CashAddAction(modifier:Modifier,action:()->Unit){
+    Button(onClick=action,modifier=modifier.heightIn(min=48.dp),shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=8.dp)){
+        Icon(painterResource(R.drawable.ht_add),null,Modifier.size(21.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("إضافة تحصيل",style=MaterialTheme.typography.labelLarge)
+    }
+}
+@Composable private fun CashPrintAction(modifier:Modifier,action:()->Unit){
+    OutlinedButton(onClick=action,modifier=modifier.heightIn(min=48.dp),shape=RoundedCornerShape(12.dp),border=BorderStroke(1.5.dp,MaterialTheme.colorScheme.onSurface),
+        colors=ButtonDefaults.outlinedButtonColors(contentColor=MaterialTheme.colorScheme.onSurface),contentPadding=PaddingValues(horizontal=8.dp,vertical=8.dp)){
+        Icon(painterResource(R.drawable.ct_print),null,Modifier.size(21.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("طباعة كشف",style=MaterialTheme.typography.labelLarge)
     }
 }
 @Composable internal fun CompactCashMetric(label:String,value:String,modifier:Modifier=Modifier,

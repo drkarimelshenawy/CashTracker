@@ -500,12 +500,58 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             }){Text(if(exact.size==1)"فتح الكشف" else "رقم جديد")}
         },dismissButton={TextButton(onClick={numberPicker=false}){Text("إلغاء")}})
     }
-    val printable=invoices.isNotEmpty()&&agent.isNotBlank()&&code.isNotBlank()&&!hasPendingInvoice()
+    fun openCollectionEntry(){
+        if(defaultAgent.isBlank()||defaultCode.isBlank()){section=8;return}
+        editorStartsWithRecords=false;recordsOnly=false;historyCustomer=null;notice="";section=0
+    }
+    val printable=invoices.isNotEmpty()&&agent.isNotBlank()&&code.isNotBlank()&&sheetNumber.isNotBlank()&&!hasPendingInvoice()
+    var showPrintPicker by remember{mutableStateOf(false)}
+    if(showPrintPicker){
+        var printQuery by remember{mutableStateOf("")}
+        val stored=remember{store.ids().map{runCatching{store.read(it)}}}
+        val saved=stored.mapNotNull{it.getOrNull()}.filter{it.invoices.isNotEmpty()&&it.agentName.isNotBlank()&&it.agentCode.isNotBlank()}.sortedByDescending{it.date}
+        val currentSaved=saved.firstOrNull{it.id==sheet.id}
+        val showCurrent=printable&&currentSaved!=sheet
+        val matches=saved.filter{item->
+            printQuery.isBlank()||CatalogSearch.normalize(item.number+" "+item.agentName+" "+item.date).contains(CatalogSearch.normalize(printQuery.trim()))||
+            (isInvoiceDigits(printQuery.trim())&&collectionNumberKey(item.number).contains(collectionNumberKey(printQuery)))
+        }
+        fun selectPrint(item:CollectionSheet){showPrintPicker=false;requestPrint(item)}
+        AlertDialog(onDismissRequest={showPrintPicker=false},title={Text("اختيار الكشف للطباعة")},text={
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                OutlinedTextField(printQuery,{printQuery=it},modifier=Modifier.fillMaxWidth(),singleLine=true,placeholder={Text("رقم الكشف أو التاريخ أو المندوب")},leadingIcon={Icon(painterResource(R.drawable.ht_search),null)})
+                if(stored.any{it.isFailure})Text("تعذر قراءة بعض الكشوف المحفوظة",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                Column(Modifier.fillMaxWidth().heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    if(showCurrent&&printQuery.isBlank()){
+                        Card(onClick={selectPrint(sheet)},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)){
+                            Column(Modifier.padding(10.dp)){
+                                Text("الكشف الحالي · "+sheet.number,style=MaterialTheme.typography.titleSmall)
+                                Text("مسودة غير محفوظة · "+sheet.invoices.size+" فاتورة",style=MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    matches.forEach{item->key(item.id){
+                        Card(onClick={selectPrint(item)},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
+                            Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically){
+                                Column(Modifier.weight(1f)){
+                                    Text("كشف "+item.number.ifBlank{"بدون رقم"},style=MaterialTheme.typography.titleSmall)
+                                    Text(item.date.toString()+" · "+item.agentName+" · "+item.invoices.size+" فاتورة",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Icon(painterResource(R.drawable.ct_print),null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(22.dp))
+                            }
+                        }
+                    }}
+                    if(matches.isEmpty()&&!(showCurrent&&printQuery.isBlank()))Text(if(saved.isEmpty()&&printQuery.isBlank())"لا توجد كشوف جاهزة للطباعة بعد" else "لا توجد كشوف مطابقة",style=MaterialTheme.typography.bodyMedium)
+                }
+            }
+        },confirmButton={TextButton(onClick={showPrintPicker=false}){Text("إلغاء")}})
+    }
     val selectedPrintSheet=printTarget ?: sheet
     val selectedPrintable=selectedPrintSheet.invoices.isNotEmpty()&&selectedPrintSheet.agentName.isNotBlank()&&selectedPrintSheet.agentCode.isNotBlank()
     if(showPrintOptions)AlertDialog(onDismissRequest={showPrintOptions=false},title={Text("تصدير وطباعة الكشف")},
         text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("كشف A4 · "+selectedPrintSheet.date.toString()+" · "+selectedPrintSheet.invoices.size+" فاتورة",style=MaterialTheme.typography.bodyMedium)
+            Text("كشف "+selectedPrintSheet.number.ifBlank{"بدون رقم"}+" · A4",style=MaterialTheme.typography.titleSmall)
+            Text(selectedPrintSheet.date.toString()+" · "+selectedPrintSheet.invoices.size+" فاتورة",style=MaterialTheme.typography.bodyMedium)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Checkbox(checked=includeReceipts,onCheckedChange={includeReceipts=it})
                 Text("إضافة الإيصالات إلى ملف PDF",Modifier.weight(1f))
@@ -544,7 +590,8 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 }
                 Text(LocalDate.now().toString(),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            CashLedgerSummary("كشف التوريد الحالي",sheet.total,sheet.paid,invoices.size)
+            CashLedgerSummary("كشف التوريد الحالي"+sheetNumber.takeIf{it.isNotBlank()}?.let{" · "+it}.orEmpty(),sheet.total,sheet.paid,invoices.size)
+            CashHomeActions(onAdd={openCollectionEntry()},onPrint={showPrintPicker=true})
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 SectionTitle("آخر الكشوف",Modifier.weight(1f))
                 TextButton(onClick={section=1}){Text("عرض الكل")}
@@ -848,13 +895,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         if(showAddFab){
             FloatingActionButton(
                 onClick={
-                    if(defaultAgent.isBlank()||defaultCode.isBlank()){
-                        section=8
-                    }else{
-                        val alreadyEditor=section==0
-                        editorStartsWithRecords=false;recordsOnly=false;historyCustomer=null;notice="";section=0
-                        if(alreadyEditor)contentScope.launch{contentScroll.animateScrollTo(0)}
-                    }
+                    val alreadyEditor=section==0
+                    openCollectionEntry()
+                    if(alreadyEditor&&section==0)contentScope.launch{contentScroll.animateScrollTo(0)}
                 },
                 modifier=Modifier.align(Alignment.BottomStart).padding(16.dp).size(58.dp),
                 shape=CircleShape,containerColor=MaterialTheme.colorScheme.primary,contentColor=MaterialTheme.colorScheme.onPrimary
