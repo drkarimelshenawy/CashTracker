@@ -44,6 +44,7 @@ object AppCoreInstallation {
     private var lastEffectivePermission:Boolean?=null
     private const val topic="appcore_v2_cashtracker_android"
     internal const val NOTIFICATION_CHANNEL="ct_updates_v2"
+    internal const val NOTICE_CHANNEL_CAPABILITY_TOPIC=topic+"_notice_channels"
     private fun prefs(c:Context)=c.getSharedPreferences("ct_appcore_installation",Context.MODE_PRIVATE)
     fun configured():Boolean=runCatching{
         FirebaseApp.getInstance().options.let{it.projectId=="appcore-2026"&&it.applicationId==CASH_FIREBASE_APP}
@@ -111,19 +112,22 @@ object AppCoreInstallation {
                         check(p.edit().putInt("subscribedVersion",BuildConfig.VERSION_CODE).commit())
                         Tasks.await(messaging.subscribeToTopic(topic+"_all"),20,TimeUnit.SECONDS)
                         Tasks.await(messaging.subscribeToTopic(topic+"_v"+BuildConfig.VERSION_CODE),20,TimeUnit.SECONDS)
+                        check(p.edit().putBoolean("noticeChannelTopicPending",true).commit())
+                        Tasks.await(messaging.subscribeToTopic(NOTICE_CHANNEL_CAPABILITY_TOPIC),20,TimeUnit.SECONDS)
                         if(!enabled(c))throw IllegalStateException("Consent changed")
                         Tasks.await(push.set(mapOf("platform" to "android","versionCode" to BuildConfig.VERSION_CODE,"token" to token,"updatedAt" to FieldValue.serverTimestamp())),20,TimeUnit.SECONDS)
                         p.edit().putString("push","accepted").apply()
                     }else{
                         messaging.isAutoInitEnabled=false
-                        if(old>0||p.getString("push","").orEmpty() in setOf("accepted","pending")){
+                        if(old>0||p.getBoolean("noticeChannelTopicPending",false)||p.getString("push","").orEmpty() in setOf("accepted","pending")){
                             Tasks.await(messaging.unsubscribeFromTopic(topic+"_all"),20,TimeUnit.SECONDS)
+                            Tasks.await(messaging.unsubscribeFromTopic(NOTICE_CHANNEL_CAPABILITY_TOPIC),20,TimeUnit.SECONDS)
                             Tasks.await(messaging.unsubscribeFromTopic(topic+"_v"+BuildConfig.VERSION_CODE),20,TimeUnit.SECONDS)
                             Tasks.await(push.delete(),20,TimeUnit.SECONDS)
                             // Disable auto-init first; invalidate the old token after removing the opt-in subscription.
                             Tasks.await(messaging.deleteToken(),20,TimeUnit.SECONDS)
                         }
-                        p.edit().remove("subscribedVersion").putString("push","disabled").apply()
+                        p.edit().remove("subscribedVersion").remove("noticeChannelTopicPending").putString("push","disabled").apply()
                     }
                 }catch(e:Exception){p.edit().putString("push","pending").apply()}
             }catch(e:Exception){prefs(c).edit().putString("registration","pending").apply()}
@@ -173,7 +177,8 @@ object AppCoreInstallation {
     internal fun postOrdinaryNotice(c:Context,notice:AppNotice){
         if(!enabled(c))return
         val (id,title,body)=notice
-        CashNoticeInbox.add(c,id,title,body,false)
+        CashNoticeInbox.add(c,id,title,body,false,popup=notice.presentation!=NoticePresentation.EXTERNAL)
+        if(notice.presentation==NoticePresentation.INTERNAL)return
         createChannel(c)
         val open=PendingIntent.getActivity(c,id.hashCode(),Intent(c,MainActivity::class.java).setAction(CashNoticeInbox.OPEN),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n=NotificationCompat.Builder(c,NOTIFICATION_CHANNEL).setSmallIcon(R.drawable.ct_notification).setContentTitle(title).setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setAutoCancel(true).setContentIntent(open).build()
