@@ -1,5 +1,5 @@
 name: CashTracker internal Android runtime audit
-# Verify the single-line pinned announcement ticker in the home header.
+# Verify pinned ticker, durable modal acknowledgement and independent notification delivery.
 # Re-run the three-step welcome after account simplification and mixed-text numeric code filtering.
 on:
   workflow_dispatch:
