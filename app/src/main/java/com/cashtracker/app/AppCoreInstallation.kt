@@ -49,8 +49,9 @@ object AppCoreInstallation {
         FirebaseApp.getInstance().options.let{it.projectId=="appcore-2026"&&it.applicationId==CASH_FIREBASE_APP}
     }.getOrDefault(false)
     fun consent(c:Context)=prefs(c).getBoolean("notifications",false)
-    fun enabled(c:Context)=consent(c)&&NotificationManagerCompat.from(c).areNotificationsEnabled()&&
+    fun androidPermissionGranted(c:Context)=NotificationManagerCompat.from(c).areNotificationsEnabled()&&
         (Build.VERSION.SDK_INT<33||ContextCompat.checkSelfPermission(c,Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)
+    fun enabled(c:Context)=consent(c)&&androidPermissionGranted(c)
     fun status(c:Context)=prefs(c).getString("registration","").orEmpty()
     fun notificationStatus(c:Context)=prefs(c).getString("push","").orEmpty()
     @Synchronized fun setConsent(c:Context,value:Boolean){
@@ -181,38 +182,77 @@ class CashMessagingService:FirebaseMessagingService(){
         else AppCoreInstallation.receive(applicationContext,message)
     }
 }
+/** No internal disable switch: Android owns permission and revocation. A legacy refusal is never auto-enabled. */
 @Composable fun AppCoreNotificationSettings(ar:Boolean){
     val c=LocalContext.current
     fun tr(a:String,b:String)=if(ar)a else b
-    var on by remember{mutableStateOf(AppCoreInstallation.consent(c))}
-    var registration by remember{mutableStateOf(AppCoreInstallation.status(c))}
-    var push by remember{mutableStateOf(AppCoreInstallation.notificationStatus(c))}
+    var consent by remember{mutableStateOf(AppCoreInstallation.consent(c))}
     var effective by remember{mutableStateOf(AppCoreInstallation.enabled(c))}
-    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
-        on=granted;AppCoreInstallation.setConsent(c,granted)
+    var push by remember{mutableStateOf(AppCoreInstallation.notificationStatus(c))}
+    var activationPending by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf(false)}
+    var message by remember{mutableStateOf("")}
+    fun updateState(){
+        consent=AppCoreInstallation.consent(c)
+        effective=AppCoreInstallation.enabled(c)
+        push=AppCoreInstallation.notificationStatus(c)
     }
-    LaunchedEffect(Unit){while(true){on=AppCoreInstallation.consent(c);effective=AppCoreInstallation.enabled(c);registration=AppCoreInstallation.status(c);push=AppCoreInstallation.notificationStatus(c);delay(1500)}}
-    OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp)){
+    fun activate(){
+        if(AppCoreInstallation.androidPermissionGranted(c)){
+            runCatching{AppCoreInstallation.setConsent(c,true)}.onFailure{
+                message=tr("تعذر حفظ تفعيل الإشعارات، حاول مرة أخرى.","Could not save notification activation. Try again.")
+            }
+        }else message=tr("اسمح بالإشعارات من إعدادات الهاتف.","Allow notifications in phone settings.")
+        updateState()
+    }
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+        if(granted&&activationPending)activate()
+        else message=tr("الإشعارات غير مسموحة من Android.","Notifications are not allowed by Android.")
+        activationPending=false
+        AppCoreInstallation.refresh(c,true)
+        updateState()
+    }
+    val settings=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){
+        // Only a user-initiated activation button may convert stored consent=false to true.
+        if(activationPending&&AppCoreInstallation.androidPermissionGranted(c))activate()
+        activationPending=false
+        AppCoreInstallation.refresh(c,true)
+        updateState()
+    }
+    fun openSettings(activateAfter:Boolean){
+        activationPending=activateAfter
+        val intent=Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,c.packageName)
+        runCatching{settings.launch(intent)}.onFailure{
+            runCatching{settings.launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+c.packageName)))}.onFailure{
+                activationPending=false
+                message=tr("افتح إعدادات الهاتف ← التطبيقات ← CashTracker ← الإشعارات.","Open phone Settings → Apps → CashTracker → Notifications.")
+            }
+        }
+    }
+    LaunchedEffect(Unit){while(true){updateState();delay(1500)}}
+    OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text(tr("إشعارات التطبيق","App notifications"),style=MaterialTheme.typography.titleMedium)
         if(!AppCoreInstallation.configured())Text(tr("الإشعارات السحابية تحتاج تفعيل الربط مع AppCore. تنبيهات التحديث المحلية متاحة.","Cloud push needs AppCore setup. Local update alerts are available."))
-        run {
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
-                Text(tr("استقبال الإشعارات","Receive notifications"),Modifier.weight(1f))
-                Switch(checked=on,onCheckedChange={value->
-                    if(value&&Build.VERSION.SDK_INT>=33&&ContextCompat.checkSelfPermission(c,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    else{on=value;AppCoreInstallation.setConsent(c,value)}
-                })
-            }
-            if(on&&!effective){
-                Text(tr("الإشعارات محظورة في إعدادات الهاتف.","Notifications are blocked in phone settings."),style=MaterialTheme.typography.bodySmall)
-                TextButton(onClick={runCatching{c.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,c.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}}){Text(tr("فتح إعدادات الهاتف","Open phone settings"))}
-            }
-            Text(tr("حالة الإشعارات: ","Notification status: ")+when{
-                !effective->tr("متوقفة على هذا الجهاز","Disabled on this device")
-                !AppCoreInstallation.configured()->tr("التنبيهات المحلية مفعّلة","Local notifications enabled")
-                push=="accepted"->tr("مفعّلة","Enabled")
-                else->tr("في انتظار الاتصال","Awaiting connection")
-            })
-        }
+        Text(tr("حالة الإشعارات: ","Notification status: ")+when{
+            !AppCoreInstallation.androidPermissionGranted(c)->tr("غير مسموحة من Android","Not allowed by Android")
+            !consent->tr("لم يتم تفعيل استقبال الإشعارات","Notifications have not been activated")
+            !effective->tr("غير مفعّلة على هذا الجهاز","Not enabled on this device")
+            !AppCoreInstallation.configured()->tr("التنبيهات المحلية مفعّلة","Local notifications enabled")
+            push=="accepted"->tr("مفعّلة","Enabled")
+            else->tr("في انتظار الاتصال","Awaiting connection")
+        })
+        if(!effective)Button(onClick={
+            message=""
+            if(AppCoreInstallation.androidPermissionGranted(c))activate()
+            else if(Build.VERSION.SDK_INT>=33&&ContextCompat.checkSelfPermission(c,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED&&
+                (!CashOnboardingPrefs.permissionRequested(c)||
+                    ((c as? android.app.Activity)?.let{androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(it,Manifest.permission.POST_NOTIFICATIONS)}==true))){
+                activationPending=true
+                CashOnboardingPrefs.markPermissionRequested(c)
+                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }else openSettings(true)
+        },modifier=Modifier.fillMaxWidth()){Text(tr("تفعيل الإشعارات","Enable notifications"))}
+        OutlinedButton(onClick={openSettings(false)},modifier=Modifier.fillMaxWidth()){Text(tr("إعدادات إشعارات الهاتف","Phone notification settings"))}
+        Text(tr("يمكنك إدارة إذن الإشعارات من Android مباشرة.","Manage notification permissions directly in Android."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
     }}
 }

@@ -53,12 +53,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CashSyncArchive.recover(this)
+        val needsWelcome=CashOnboardingPrefs.enterIfNeeded(this)
         runCatching{CashSyncPrefs.schedule(this)}
         incoming=intent
         val animateLaunch = savedInstanceState == null &&
             intent?.action == android.content.Intent.ACTION_MAIN &&
             android.animation.ValueAnimator.areAnimatorsEnabled()
         setContent {
+            var onboarding by remember { mutableStateOf(needsWelcome) }
             var showSplash by remember { mutableStateOf(animateLaunch) }
             LaunchedEffect(incoming?.action) {
                 if (incoming?.action != android.content.Intent.ACTION_MAIN) showSplash = false
@@ -80,15 +82,20 @@ class MainActivity : ComponentActivity() {
                     Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
                         val scope=rememberCoroutineScope()
                         val updateSession=remember { CashUpdateSession(this@MainActivity,scope) }
-                        LaunchedEffect(resumeTick){
-                            CashUpdatePreferences.schedule(this@MainActivity)
-                            AppCoreInstallation.refresh(this@MainActivity)
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){UpdateNoticeCenter.cleanupInstalled(applicationContext)}
-                            if(incoming?.action!=UpdateNoticeCenter.OPEN)updateSession.check(false)
+                        LaunchedEffect(resumeTick,onboarding){
+                            // First-run setup owns the UI; do not interrupt it with a release dialog.
+                            if(!onboarding){
+                                CashUpdatePreferences.schedule(this@MainActivity)
+                                AppCoreInstallation.refresh(this@MainActivity)
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){UpdateNoticeCenter.cleanupInstalled(applicationContext)}
+                                if(incoming?.action!=UpdateNoticeCenter.OPEN)updateSession.check(false)
+                            }
                         }
                         if (showSplash) {
                             CashLaunchSplash()
                             BackHandler { showSplash = false }
+                        } else if(onboarding){
+                            CashWelcome(this@MainActivity,isForeground,scope){onboarding=false}
                         } else {
                             CollectionEditor(updateSession,incoming,{consumeNotice()},isForeground) { dark = !dark; prefs.edit().putBoolean("dark",dark).apply() }
                             CashUpdateDialog(true,updateSession)
