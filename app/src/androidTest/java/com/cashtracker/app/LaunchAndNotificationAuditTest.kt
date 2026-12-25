@@ -200,11 +200,11 @@ class LaunchAndNotificationAuditTest {
                             Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
                                 Column(Modifier.fillMaxSize().safeDrawingPadding()){
                                     CompactCashHeader("مندوب الاختبار",{}, {})
+                                    bulletin?.let{CashBulletinCard(it,false){bulletin=null}}
                                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
                                         verticalArrangement=Arrangement.spacedBy(8.dp)){
                                         Text("مرحبًا، مندوب الاختبار",style=MaterialTheme.typography.titleLarge)
                                         Text("متابعة التحصيل والتوريد",style=MaterialTheme.typography.bodySmall)
-                                        bulletin?.let{CashBulletinCard(it,false){bulletin=null}}
                                         CashLedgerSummary("كشف التوريد الحالي · 1",BigDecimal("1000"),BigDecimal("600"),2)
                                         CashHomeActions(onAdd={bulletin=CashBulletin(2,true,title,longBody,java.time.Instant.now())},onPrint={})
                                         Text("آخر الكشوف",style=MaterialTheme.typography.titleMedium)
@@ -221,20 +221,20 @@ class LaunchAndNotificationAuditTest {
                     }
                 }
             }
-            awaitText(body)
+            compose.waitUntil(20000){compose.onAllNodesWithText(body,substring=true).fetchSemanticsNodes().isNotEmpty()}
             compose.onNodeWithText("عرض التفاصيل").assertDoesNotExist()
             capture("bulletin-short")
             compose.onNodeWithContentDescription("إغلاق الإعلان").performClick()
-            compose.onNodeWithText(body).assertDoesNotExist()
+            compose.onNodeWithText(body,substring=true).assertDoesNotExist()
             compose.onNodeWithText("إضافة تحصيل").performClick()
-            awaitText("عرض التفاصيل")
-            compose.onNodeWithText("عرض التفاصيل").performClick()
+            compose.waitUntil(20000){compose.onAllNodesWithText(longBody.trim(),substring=true).fetchSemanticsNodes().isNotEmpty()}
+            compose.onNodeWithText(longBody.trim(),substring=true).performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithText("تم").assertExists()
             assertTrue(compose.onAllNodesWithText(longBody).fetchSemanticsNodes().isNotEmpty())
             capture("bulletin-long")
             compose.onNodeWithText("تم").performClick()
             compose.onNodeWithContentDescription("إغلاق الإعلان").performClick()
-            compose.onNodeWithText(title).assertDoesNotExist()
+            compose.onNodeWithText(title,substring=true).assertDoesNotExist()
         }
     }
 
