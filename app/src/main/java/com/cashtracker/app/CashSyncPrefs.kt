@@ -17,11 +17,40 @@ internal object CashSyncPrefs {
     fun linked(c:Context)=uid(c).isNotBlank()&&GoogleAccountSession.current(c)?.uid==uid(c)
     fun automatic(c:Context)=linked(c)&&p(c).getBoolean("auto",false)
     fun localAuto(c:Context)=p(c).getBoolean("localAuto",false)
+    fun pdfEnabled(c:Context)=linked(c)&&p(c).getBoolean("pdfAuto",false)
+    fun pdfReceipts(c:Context)=pdfEnabled(c)&&p(c).getBoolean("pdfReceipts",false)
+    fun pdfEnabled(c:Context,on:Boolean){
+        check(!on||linked(c))
+        val edit=p(c).edit().putBoolean("pdfAuto",on)
+        if(!on)edit.putBoolean("pdfReceipts",false)
+        if(on)edit.putString("pdfState:"+uid(c),"pending")
+        check(edit.commit());if(on)queue(c)
+    }
+    fun pdfReceipts(c:Context,on:Boolean){
+        check(!on||pdfEnabled(c));check(p(c).edit().putBoolean("pdfReceipts",on).putString("pdfState:"+uid(c),"pending").commit());queue(c)
+    }
+    fun pdfState(c:Context)=p(c).getString("pdfState:"+uid(c),"").orEmpty()
+    fun pdfState(c:Context,uid:String,state:String){p(c).edit().putString("pdfState:"+uid,state).apply()}
+    fun pdfCount(c:Context)=p(c).getInt("pdfCount:"+uid(c),0)
+    fun pdfCount(c:Context,uid:String,count:Int){p(c).edit().putInt("pdfCount:"+uid,count).apply()}
+    // A pre-generated Drive ID is persisted before the first create, so a lost
+    // response and process restart cannot create a second file for the same sheet.
+    fun pendingPdfId(c:Context,uid:String,sheet:String)=p(c).getString("pdfPending:$uid:$sheet",null)
+    fun pendingPdfId(c:Context,uid:String,sheet:String,id:String){
+        check(CashPdfExportPolicy.validSheetId(sheet))
+        check(p(c).edit().putString("pdfPending:$uid:$sheet",id).commit())
+    }
+    fun clearPendingPdfId(c:Context,uid:String,sheet:String){
+        if(p(c).contains("pdfPending:$uid:$sheet"))check(p(c).edit().remove("pdfPending:$uid:$sheet").commit())
+    }
     fun link(c:Context,a:GoogleAccountSession.Account){
         check(GoogleAccountSession.current(c)?.uid==a.uid)
-        check(p(c).edit().putString("uid",a.uid).putBoolean("auto",false).commit());schedule(c)
+        val sameLink=uid(c)==a.uid
+        val edit=p(c).edit().putString("uid",a.uid).putBoolean("auto",false)
+        if(!sameLink)edit.putBoolean("pdfAuto",false).putBoolean("pdfReceipts",false)
+        check(edit.commit());schedule(c)
     }
-    fun unlink(c:Context){p(c).edit().remove("uid").putBoolean("auto",false).commit();schedule(c)}
+    fun unlink(c:Context){p(c).edit().remove("uid").putBoolean("auto",false).putBoolean("pdfAuto",false).putBoolean("pdfReceipts",false).commit();schedule(c)}
     fun auto(c:Context,on:Boolean){check(!on||linked(c));p(c).edit().putBoolean("auto",on).commit();schedule(c);if(on)queue(c)}
     fun localAuto(c:Context,on:Boolean){p(c).edit().putBoolean("localAuto",on).commit();schedule(c)}
     fun state(c:Context)=p(c).getString("state:"+uid(c),"").orEmpty()

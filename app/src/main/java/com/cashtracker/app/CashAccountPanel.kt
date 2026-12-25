@@ -80,12 +80,18 @@ import kotlinx.coroutines.delay
     var linked by remember{mutableStateOf(CashSyncPrefs.linked(activity))}
     var auto by remember{mutableStateOf(CashSyncPrefs.automatic(activity))}
     var localAuto by remember{mutableStateOf(CashSyncPrefs.localAuto(activity))}
+    var pdfEnabled by remember{mutableStateOf(CashSyncPrefs.pdfEnabled(activity))}
+    var pdfReceipts by remember{mutableStateOf(CashSyncPrefs.pdfReceipts(activity))}
+    var pdfStatus by remember{mutableStateOf(CashSyncPrefs.pdfState(activity))}
+    var pdfCount by remember{mutableIntStateOf(CashSyncPrefs.pdfCount(activity))}
+    var confirmPdf by remember{mutableStateOf(false)}
+    var confirmPdfReceipts by remember{mutableStateOf(false)}
     var passwordSet by remember{mutableStateOf(CashSyncPrefs.passwordSet(activity))}
     var passwordDialog by remember{mutableStateOf(false)}
     var password by remember{mutableStateOf("")}
     var confirm by remember{mutableStateOf(false)}
     val a=GoogleAccountSession.current(activity)
-    fun refresh(){linked=CashSyncPrefs.linked(activity);auto=CashSyncPrefs.automatic(activity);status=CashSyncPrefs.state(activity);timestamp=CashSyncPrefs.time(activity);passwordSet=CashSyncPrefs.passwordSet(activity)}
+    fun refresh(){linked=CashSyncPrefs.linked(activity);auto=CashSyncPrefs.automatic(activity);status=CashSyncPrefs.state(activity);timestamp=CashSyncPrefs.time(activity);passwordSet=CashSyncPrefs.passwordSet(activity);pdfEnabled=CashSyncPrefs.pdfEnabled(activity);pdfReceipts=CashSyncPrefs.pdfReceipts(activity);pdfStatus=CashSyncPrefs.pdfState(activity);pdfCount=CashSyncPrefs.pdfCount(activity)}
     fun authorized(token:String){
         val account=GoogleAccountSession.current(activity)?:run{busy=false;return}
         scope.launch{
@@ -136,6 +142,50 @@ import kotlinx.coroutines.delay
         if(busy||status=="syncing")LinearProgressIndicator(Modifier.fillMaxWidth())
         if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
     }
+    if(linked)FormGroup("مزامنة كشوف PDF"){
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Text("حفظ كشوف PDF على Drive",Modifier.weight(1f))
+            Switch(pdfEnabled,{on->
+                if(on)confirmPdf=true
+                else runCatching{CashSyncPrefs.pdfEnabled(activity,false)}.onFailure{message="تعذر تغيير الإعداد"}
+                refresh()
+            },enabled=!busy)
+        }
+        Text("بعد نجاح مزامنة البيانات، تُحفظ نسخة قابلة للطباعة لكل كشف محفوظ، وتُحدّث النسخة نفسها عند التعديل داخل مجلد CashTracker PDF. لا تشمل المسودات ولا تُستخدم لاستعادة البيانات.",
+            style=MaterialTheme.typography.bodySmall)
+        if(pdfEnabled){
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Text("إضافة إيصالات السداد إلى PDF",Modifier.weight(1f))
+                Switch(pdfReceipts,{on->
+                    if(on)confirmPdfReceipts=true
+                    else runCatching{CashSyncPrefs.pdfReceipts(activity,false)}.onFailure{message="تعذر تغيير الإعداد"}
+                    refresh()
+                },enabled=!busy)
+            }
+            Text(if(auto)"تُحدّث الملفات تلقائيًا مع المزامنة. الملفات القديمة لا تُحذف من Drive تلقائيًا."
+                 else "المزامنة التلقائية للبيانات متوقفة؛ اختر مزامنة الآن لتحديث ملفات PDF.",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            DetailLine("حالة PDF",when(pdfStatus){
+                "syncing"->"جارٍ تجهيز الكشوف"
+                "synced"->"تم التحقق من $pdfCount كشف"
+                "pending"->"بانتظار استكمال تحديث الكشوف"
+                "waiting_data"->"في انتظار نجاح مزامنة البيانات"
+                "permission"->"يلزم إعادة تفويض Drive"
+                "conflict"->"بعض ملفات PDF مختلفة؛ لم تُستبدل"
+                "render"->"تعذر تجهيز بعض الكشوف؛ راجع بياناتها"
+                else->"جاهزة في المزامنة القادمة"
+            })
+            if(pdfStatus=="syncing")LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+    }
+    if(confirmPdf)AlertDialog(onDismissRequest={confirmPdf=false},title={Text("مزامنة كشوف PDF؟")},
+        text={Text("ستُرفع الكشوف المحفوظة الحالية والجديدة إلى مجلد CashTracker PDF في حساب "+a?.email+". ملفات PDF قابلة للقراءة وليست مشفرة بكلمة مرور حتى لو كانت مزامنة البيانات مشفرة. الإيصالات غير مضافة افتراضيًا.")},
+        confirmButton={TextButton(onClick={confirmPdf=false;runCatching{CashSyncPrefs.pdfEnabled(activity,true)}.onFailure{message="تعذر تفعيل مزامنة PDF"};refresh()}){Text("تفعيل")}},
+        dismissButton={TextButton(onClick={confirmPdf=false}){Text("إلغاء")}})
+    if(confirmPdfReceipts)AlertDialog(onDismissRequest={confirmPdfReceipts=false},title={Text("إرفاق إيصالات السداد؟")},
+        text={Text("سيتم تضمين الإيصالات المحفوظة في نسخ PDF القادمة على Google Drive. قد يزيد ذلك حجم الملفات واستهلاك الإنترنت.")},
+        confirmButton={TextButton(onClick={confirmPdfReceipts=false;runCatching{CashSyncPrefs.pdfReceipts(activity,true)}.onFailure{message="تعذر تغيير الإعداد"};refresh()}){Text("تفعيل الإيصالات")}},
+        dismissButton={TextButton(onClick={confirmPdfReceipts=false}){Text("إلغاء")}})
     if(linked)FormGroup("تشفير المزامنة (اختياري)"){
         DetailLine("كلمة السر",if(passwordSet)"محفوظة بأمان على الجهاز" else "غير مفعّلة")
         Text("بدون كلمة سر تُحمى الملفات بواسطة حساب Google وصلاحيات Drive؛ لا يوجد تشفير إضافي بكلمة سر. النسخ المشفرة تحتاج نفس كلمة السر على الأجهزة الأخرى.",style=MaterialTheme.typography.bodySmall)

@@ -28,6 +28,7 @@ internal object CashSyncCoordinator {
         try{
             val drive=DriveSyncStore(c,a,suppliedToken?:DriveAuthorization.token(c,a));drive.verifyAccount()
             val localFile=File(temp,"local.zip");val local=CashSyncArchive.snapshot(c,localFile)
+            var confirmedPdfSnapshot=localFile
             val history=drive.revisions()
             val parentIds=history.map{it.parent}.filter{it.isNotBlank()}.toSet()
             val heads=history.filter{it.revision !in parentIds}
@@ -45,6 +46,7 @@ internal object CashSyncCoordinator {
                 if(action==Action.PULL){
                     check(CashSyncPrefs.linked(c)&&GoogleAccountSession.current(c)?.uid==a.uid)
                     CashSyncArchive.apply(c,stage,local,head.hash);revisions.value++
+                    confirmedPdfSnapshot=zip
                 }
             }
             when(action){
@@ -61,7 +63,19 @@ internal object CashSyncCoordinator {
                 }
                 else->{val r=requireNotNull(head);CashSyncPrefs.synced(c,a.uid,r.revision,r.hash)}
             }
+            // PDF export is a derived, separately consented operation. It is
+            // never attempted for unresolved conflicts or an unverified snapshot.
+            if(CashSyncPrefs.pdfEnabled(c))runCatching{
+                val confirmed=checkNotNull(CashSyncPrefs.baseline(c,a.uid))
+                CashPdfArchiveSync.run(c,a,confirmedPdfSnapshot){
+                    val current=drive.revisions()
+                    val parents=current.map{it.parent}.filter{it.isNotBlank()}.toSet()
+                    val heads=current.filter{it.revision !in parents}
+                    heads.size==1&&heads[0].revision==confirmed.revision&&heads[0].hash==confirmed.hash
+                }
+            }.onFailure{if(CashSyncPrefs.pdfEnabled(c))CashSyncPrefs.pdfState(c,a.uid,"pending")}
         }catch(e:Exception){
+            if(CashSyncPrefs.pdfEnabled(c))CashSyncPrefs.pdfState(c,a.uid,"waiting_data")
             CashSyncPrefs.state(c,a.uid,when(e){is CashStorageConflict->"conflict";is DriveConsentRequired->"permission";is DriveAccountMismatch->"account";else->if(e.message=="SYNC_PASSWORD_REQUIRED")"password" else "pending"})
             throw e
         }finally{temp.deleteRecursively()}
