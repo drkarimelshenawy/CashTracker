@@ -598,7 +598,6 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 }
             }
         }
-        if(invoices.isNotEmpty()) CashEditorTotals(sheet.total,sheet.paid,invoices.size)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             FilterChip(selected=!recordsOnly,onClick={recordsOnly=false},label={Text("إضافة تحصيل")},modifier=Modifier.weight(1f))
             FilterChip(selected=recordsOnly,onClick={recordsOnly=true},label={Text("السجل ("+invoices.size+")")},modifier=Modifier.weight(1f))

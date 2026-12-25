@@ -283,22 +283,6 @@ internal fun cashMoney(value: BigDecimal): String =
         Text(value,style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.Bold,color=ink)
     }
 }
-/** Compact check totals, no repeated title/card; count is already in the record tab. */
-@Composable internal fun CashEditorTotals(total:BigDecimal,paid:BigDecimal,count:Int){
-    Surface(shape=RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.surface,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=6.dp)){
-            if(maxWidth<270.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f){
-                Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
-                    DetailLine("الفواتير ($count)",cashMoney(total));DetailLine("تم السداد",cashMoney(paid));DetailLine("المتبقي",cashMoney(total-paid))
-                }
-            }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                CompactCashMetric("الفواتير ($count)",cashMoney(total),Modifier.weight(1f))
-                CompactCashMetric("تم السداد",cashMoney(paid),Modifier.weight(1f),MaterialTheme.colorScheme.primary)
-                CompactCashMetric("المتبقي",cashMoney(total-paid),Modifier.weight(1f))
-            }
-        }
-    }
-}
 @Composable internal fun CashSavedSheetCard(sheet:CollectionSheet,print:(()->Unit)?=null,open:()->Unit){
     Card(onClick=open,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),
          colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),
