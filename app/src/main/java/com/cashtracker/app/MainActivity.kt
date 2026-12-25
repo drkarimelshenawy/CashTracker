@@ -345,12 +345,18 @@ private fun CollectionEditor() {
                 Text("الفواتير: " + invoices.size + "  |  المتبقي: " + sheet.remaining.toPlainString())
             }
         }
+        ElevatedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("بيانات كشف التحصيل",style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(agent, { agent = it }, label = { Text("اسم المندوب") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(code, { code = it }, label = { Text("كود المندوب") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(sheetNumber, { sheetNumber = it }, label = { Text("رقم الكشف") }, modifier = Modifier.fillMaxWidth())
-        Text(sheet.date.toString())
-        HorizontalDivider()
+        Text("التاريخ: " + sheet.date.toString(), style = MaterialTheme.typography.bodyMedium)
+        }
+        }
+        ElevatedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("إضافة فاتورة وتحصيل", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(customer, { customer = it }, label = { Text("اسم العميل") }, modifier = Modifier.fillMaxWidth())
         if (customer.isNotBlank()) {
             CatalogSearch.matches(customers, customer).filter { it.name != customer }.take(5).forEach { match ->
@@ -358,8 +364,11 @@ private fun CollectionEditor() {
             }
         }
         OutlinedTextField(number, { number = it }, label = { Text("رقم الفاتورة") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(amount, { amount = it }, label = { Text("قيمة الفاتورة") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(paid, { paid = it }, label = { Text("السداد") }, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(amount, { amount = it }, label = { Text("قيمة الفاتورة") }, modifier = Modifier.weight(1f), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), singleLine = true)
+        OutlinedTextField(paid, { paid = it }, label = { Text("السداد") }, modifier = Modifier.weight(1f), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), singleLine = true)
+        }
+        Text("طريقة السداد", style = MaterialTheme.typography.labelLarge)
         Row {
             PaymentMethod.entries.forEach { m ->
                 FilterChip(selected = method == m, onClick = { method = m }, label = { Text(when(m) {
@@ -385,6 +394,10 @@ private fun CollectionEditor() {
                 .onFailure { error = "راجع البيانات وتأكد من عدم تكرار الفاتورة" }
         }, modifier = Modifier.fillMaxWidth()) { Text("إضافة فاتورة") }
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+        }
+        }
+        Text("الفواتير المسجلة (" + invoices.size + ")", style = MaterialTheme.typography.titleMedium)
+        if (invoices.isEmpty()) Text("لم تتم إضافة فواتير إلى الكشف بعد", style = MaterialTheme.typography.bodyMedium)
         invoices.forEach { invoice ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
