@@ -41,7 +41,7 @@ jobs:
           script: |
             gradle :app:connectedDebugAndroidTest --stacktrace
             mkdir -p audit-output
-            for kind in welcome account representative print internal-notice internal-update; do adb exec-out run-as com.cashtracker.app cat files/audit-$kind.png > audit-output/$kind.png; done
+            for kind in welcome account representative print internal-notice internal-update bulletin-short bulletin-long; do adb exec-out run-as com.cashtracker.app cat files/audit-$kind.png > audit-output/$kind.png; done
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
