@@ -29,6 +29,12 @@ import androidx.compose.runtime.*
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.window.PopupProperties
@@ -131,6 +137,7 @@ private fun CashLaunchSplash() {
 @Composable
 private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.content.Intent?,consumeNotice:()->Unit,foreground:Boolean,toggleAppearance:()->Unit) {
     val context = LocalContext.current
+    val finishInput=cashFinishInput()
     val store = remember(context) { CollectionStore(context) }
     val customerStore = remember(context) { CustomerStore(context) }
     var customers by remember { mutableStateOf(runCatching { customerStore.read() }.getOrDefault(emptyList())) }
@@ -180,11 +187,13 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         var editedAmount by remember(old.id) { mutableStateOf(old.amount.toPlainString()) }
         var editedNotes by remember(old.id) { mutableStateOf(old.notes) }
         var editError by remember(old.id) { mutableStateOf("") }
+        val editAmountFocus=remember(old.id){FocusRequester()};val editNotesFocus=remember(old.id){FocusRequester()}
+        val nextEditAmount:()->Unit={editAmountFocus.requestFocus()};val nextEditNotes:()->Unit={editNotesFocus.requestFocus()}
         AlertDialog(onDismissRequest = { editInvoice = null }, title = { Text("تعديل الفاتورة") },
             text = { Column {
-                OutlinedTextField(editedNumber,{ editedNumber = invoiceDigits(it) },label = { Text("رقم الفاتورة") },singleLine=true,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
-                OutlinedTextField(editedAmount,{ editedAmount = it },label = { Text("قيمة الفاتورة") })
-                OutlinedTextField(editedNotes,{ editedNotes = it },label = { Text("الملاحظات") })
+                OutlinedTextField(editedNumber,{ editedNumber = invoiceDigits(it) },label = { Text("رقم الفاتورة") },singleLine=true,modifier=Modifier.cashEnter(nextEditAmount),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number,imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextEditAmount))
+                OutlinedTextField(editedAmount,{ editedAmount = it },label = { Text("قيمة الفاتورة") },singleLine=true,modifier=Modifier.focusRequester(editAmountFocus).cashEnter(nextEditNotes),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextEditNotes))
+                OutlinedTextField(editedNotes,{ editedNotes = it },label = { Text("الملاحظات") },modifier=Modifier.focusRequester(editNotesFocus).cashEnter(finishInput),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=cashKeyboardActions(finishInput))
                 Text(editError)
             } }, confirmButton = { TextButton(onClick = {
                 runCatching {
@@ -203,10 +212,11 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         var value by remember(old.id) { mutableStateOf(old.amount.toPlainString()) }
         var ref by remember(old.id) { mutableStateOf(old.reference) }
         var err by remember(old.id) { mutableStateOf("") }
+        val editRefFocus=remember(old.id){FocusRequester()};val nextEditRef:()->Unit={editRefFocus.requestFocus()}
         AlertDialog(onDismissRequest = { editPayment = null }, title = { Text("تعديل دفعة السداد") },
             text = { Column {
-                OutlinedTextField(value,{ value = it },label = { Text("المبلغ") })
-                OutlinedTextField(ref,{ ref = it },label = { Text("الرقم المرجعي") })
+                OutlinedTextField(value,{ value = it },label = { Text("المبلغ") },singleLine=true,modifier=Modifier.cashEnter(nextEditRef),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextEditRef))
+                OutlinedTextField(ref,{ ref = it },label = { Text("الرقم المرجعي") },singleLine=true,modifier=Modifier.focusRequester(editRefFocus).cashEnter(finishInput),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=cashKeyboardActions(finishInput))
                 Text(err)
             } }, confirmButton = { TextButton(onClick = {
                 runCatching {
@@ -238,9 +248,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         var extraReference by remember(id) { mutableStateOf("") }
         var extraMethod by remember(id) { mutableStateOf(PaymentMethod.CASH) }
         var extraError by remember(id) { mutableStateOf("") }
+        val extraRefFocus=remember(id){FocusRequester()};val nextExtraRef:()->Unit={extraRefFocus.requestFocus()}
         AlertDialog(onDismissRequest = { additionalPayment = null }, title = { Text("إضافة دفعة سداد") },
             text = { Column {
-                OutlinedTextField(extraAmount,{ extraAmount = it },label = { Text("المبلغ") })
+                OutlinedTextField(extraAmount,{ extraAmount = it },label = { Text("المبلغ") },singleLine=true,modifier=Modifier.cashEnter(nextExtraRef),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextExtraRef))
                 PaymentMethod.entries.forEach { m ->
                     FilterChip(selected = extraMethod == m,onClick = { extraMethod = m },label = { Text(when(m) {
                         PaymentMethod.CASH -> "نقدي"
@@ -248,7 +259,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                         PaymentMethod.OTHER -> "أخرى"
                     }) })
                 }
-                OutlinedTextField(extraReference,{ extraReference = it },label = { Text("الرقم المرجعي") })
+                OutlinedTextField(extraReference,{ extraReference = it },label = { Text("الرقم المرجعي") },singleLine=true,modifier=Modifier.focusRequester(extraRefFocus).cashEnter(finishInput),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=cashKeyboardActions(finishInput))
                 Text(extraError)
             } }, confirmButton = { TextButton(onClick = {
                 runCatching {
@@ -959,9 +970,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         if(section == 8){
             var profileName by remember { mutableStateOf(defaultAgent) }
             var profileCode by remember { mutableStateOf(defaultCode) }
+            val profileCodeFocus=remember{FocusRequester()};val nextProfileCode:()->Unit={profileCodeFocus.requestFocus()}
             FormGroup("الملف التعريفي"){
-                OutlinedTextField(profileName,{profileName=it},label={Text("اسم المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true)
-                OutlinedTextField(profileCode,{profileCode=invoiceDigits(it)},label={Text("كود المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
+                OutlinedTextField(profileName,{profileName=it},label={Text("اسم المندوب")},modifier=Modifier.fillMaxWidth().cashEnter(nextProfileCode),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextProfileCode))
+                OutlinedTextField(profileCode,{profileCode=invoiceDigits(it)},label={Text("كود المندوب")},modifier=Modifier.fillMaxWidth().focusRequester(profileCodeFocus).cashEnter(finishInput),singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number,imeAction=ImeAction.Done),keyboardActions=cashKeyboardActions(finishInput))
                 Text("لن يؤدي تغيير المندوب الافتراضي إلى تعديل أي كشف محفوظ.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Button(enabled=profileName.isNotBlank()&&isInvoiceDigits(profileCode),onClick={
@@ -992,8 +1004,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                     TextButton(onClick={showSheetAgent=!showSheetAgent},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(showSheetAgent)"إخفاء" else "تعديل",style=MaterialTheme.typography.labelMedium)}
                 }
                 if(showSheetAgent){
-                    OutlinedTextField(agent,{agent=it},label={Text("اسم المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true)
-                    OutlinedTextField(code,{code=invoiceDigits(it)},label={Text("كود المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
+                    val sheetCodeFocus=remember{FocusRequester()};val nextSheetCode:()->Unit={sheetCodeFocus.requestFocus()}
+                    OutlinedTextField(agent,{agent=it},label={Text("اسم المندوب")},modifier=Modifier.fillMaxWidth().cashEnter(nextSheetCode),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextSheetCode))
+                    OutlinedTextField(code,{code=invoiceDigits(it)},label={Text("كود المندوب")},modifier=Modifier.fillMaxWidth().focusRequester(sheetCodeFocus).cashEnter(finishInput),singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number,imeAction=ImeAction.Done),keyboardActions=cashKeyboardActions(finishInput))
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
                     OutlinedButton(onClick={numberChoice="";notice="";numberPicker=true},modifier=Modifier.weight(1f).heightIn(min=48.dp),shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=4.dp)){
@@ -1012,16 +1025,29 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             FilterChip(selected=recordsOnly,onClick={recordsOnly=true},label={Text("السجل ("+invoices.size+")")},modifier=Modifier.weight(1f))
         }
         if(!recordsOnly) FormGroup("إضافة فاتورة وتحصيل") {
-        SmartCashCustomerField(customers, customer, { customer = it }, onAdd = { name ->
+        val invoiceFocus=remember{FocusRequester()};val amountFocus=remember{FocusRequester()};val paidFocus=remember{FocusRequester()};val referenceFocus=remember{FocusRequester()};val notesFocus=remember{FocusRequester()}
+        var showNotes by remember(sheetId){mutableStateOf(notes.isNotBlank())}
+        val nextInvoice:()->Unit={invoiceFocus.requestFocus()};val nextAmount:()->Unit={amountFocus.requestFocus()};val nextPaid:()->Unit={paidFocus.requestFocus()}
+        val nextNotes:()->Unit={if(showNotes)notesFocus.requestFocus() else finishInput()}
+        val nextAfterPaid:()->Unit={if(method!=PaymentMethod.CASH)referenceFocus.requestFocus() else nextNotes()}
+        SmartCashCustomerField(customers, customer, { customer = it }, onNext=nextInvoice,onAdd = { name ->
             runCatching { customerStore.add(name) }.onSuccess { saved ->
                 customers = customerStore.read()
                 customer = saved.name
             }.onFailure { error = "تعذر إضافة العميل، راجع الاسم" }.getOrNull()
         })
-        OutlinedTextField(number, { number = invoiceDigits(it) }, label = { Text("رقم الفاتورة") }, modifier = Modifier.fillMaxWidth().testTag("collect-invoice"),singleLine=true,shape=RoundedCornerShape(12.dp),keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
+        OutlinedTextField(number, { number = invoiceDigits(it) }, label = { Text("رقم الفاتورة") }, modifier = Modifier.fillMaxWidth().testTag("collect-invoice").focusRequester(invoiceFocus).cashEnter(nextAmount),singleLine=true,shape=RoundedCornerShape(12.dp),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number,imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextAmount))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(amount, { amount = it }, label = { Text("قيمة الفاتورة") }, modifier = Modifier.weight(1f).testTag("collect-amount"), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), singleLine = true)
-        OutlinedTextField(paid, { paid = it }, label = { Text("تم السداد") }, modifier = Modifier.weight(1f).testTag("collect-paid"), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), singleLine = true)
+        OutlinedTextField(amount, { amount = it }, label = { Text("قيمة الفاتورة") }, modifier = Modifier.weight(1f).testTag("collect-amount").focusRequester(amountFocus).cashEnter(nextPaid), keyboardOptions = KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextPaid), singleLine = true)
+        OutlinedTextField(paid, { paid = it }, label = { Text("تم السداد") }, modifier = Modifier.weight(1f).testTag("collect-paid").focusRequester(paidFocus).cashEnter(nextAfterPaid), keyboardOptions = KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=if(method!=PaymentMethod.CASH||showNotes)ImeAction.Next else ImeAction.Done),keyboardActions=cashKeyboardActions(nextAfterPaid), singleLine = true)
+        }
+        val pendingValue=amount.toBigDecimalOrNull()
+        val pendingPaid=if(paid.isBlank())BigDecimal.ZERO else paid.toBigDecimalOrNull()
+        if(pendingValue!=null&&pendingPaid!=null)Surface(shape=RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.primaryContainer){
+            Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically){
+                Text("حالة السداد",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+                Text(paymentStatusText(pendingValue,pendingPaid),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.onPrimaryContainer)
+            }
         }
         Text("طريقة السداد", style = MaterialTheme.typography.labelLarge)
         Row {
@@ -1033,18 +1059,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 }) })
             }
         }
-        if (method != PaymentMethod.CASH) OutlinedTextField(reference, { reference = it }, label = { Text("رقم عملية السداد") },modifier=Modifier.fillMaxWidth(),singleLine=true)
-        var showNotes by remember(sheetId){mutableStateOf(notes.isNotBlank())}
+        if (method != PaymentMethod.CASH) OutlinedTextField(reference, { reference = it }, label = { Text("رقم عملية السداد") },modifier=Modifier.fillMaxWidth().focusRequester(referenceFocus).cashEnter(nextNotes),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=if(showNotes)ImeAction.Next else ImeAction.Done),keyboardActions=cashKeyboardActions(nextNotes))
         TextButton(onClick={showNotes=!showNotes}){Text(if(showNotes)"إخفاء الملاحظات" else "+ ملاحظات (اختياري)")}
-        if(showNotes)OutlinedTextField(notes,{notes=it},label={Text("الملاحظات")},modifier=Modifier.fillMaxWidth(),minLines=1)
-        val pendingValue=amount.toBigDecimalOrNull()
-        val pendingPaid=if(paid.isBlank())BigDecimal.ZERO else paid.toBigDecimalOrNull()
-        if(pendingValue!=null&&pendingPaid!=null)Surface(shape=RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.primaryContainer){
-            Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically){
-                Text("حالة السداد",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
-                Text(paymentStatusText(pendingValue,pendingPaid),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.onPrimaryContainer)
-            }
-        }
+        if(showNotes)OutlinedTextField(notes,{notes=it},label={Text("الملاحظات")},modifier=Modifier.fillMaxWidth().focusRequester(notesFocus).cashEnter(finishInput),minLines=1,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=cashKeyboardActions(finishInput))
         Button(onClick = {
             runCatching {
                 val value = amount.toBigDecimal()
@@ -1251,6 +1268,7 @@ private fun SmartCashCustomerField(
     customers: List<Customer>,
     query: String,
     change: (String) -> Unit,
+    onNext: () -> Unit,
     onAdd: (String) -> Customer?
 ) {
     var open by remember { mutableStateOf(false) }
@@ -1267,6 +1285,7 @@ private fun SmartCashCustomerField(
         }.sortedBy { if (it.code.equals(term, ignoreCase = true)) 0 else 1 }
         (codes + names).distinctBy { it.id }
     }
+    val next:()->Unit={open=false;all=false;onNext()}
     Box(Modifier.fillMaxWidth()) {
         OutlinedTextField(
             value = query,
@@ -1274,7 +1293,8 @@ private fun SmartCashCustomerField(
             label = { Text("العميل *") },
             placeholder = { Text("اكتب الاسم أو الكود أو اختر") },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth().testTag("collect-customer").onSizeChanged { fieldWidth = it.width }
+            keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(next),
+            modifier = Modifier.fillMaxWidth().cashEnter(next).testTag("collect-customer").onSizeChanged { fieldWidth = it.width }
                 .onFocusChanged { focus ->
                     if (!focus.isFocused) open = false
                     else if (query.isBlank()) { all = true; open = true }
