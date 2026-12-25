@@ -185,6 +185,16 @@ private fun CollectionEditor() {
             requireNotNull(context.contentResolver.openOutputStream(uri,"wt")).use { BackupExport.write(context,it) }
         }.onSuccess { notice = "تم تصدير النسخة الاحتياطية" }.onFailure { notice = "تعذر تصدير النسخة الاحتياطية" }
     }
+    val restoreBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if(uri != null) runCatching {
+            requireNotNull(context.contentResolver.openInputStream(uri)).use { BackupRestore.restore(context,it) }
+        }.onSuccess { count ->
+            savedIds = store.ids()
+            customers = customerStore.read()
+            notice = "تمت استعادة " + count + " ملف. أعد فتح التطبيق لاستعادة المسودة."
+            (context as? android.app.Activity)?.recreate()
+        }.onFailure { notice = "تعذرت الاستعادة: الملف غير صالح أو توجد بيانات مختلفة بالفعل" }
+    }
     var includeReceipts by remember { mutableStateOf(true) }
     var exportSheet by remember { mutableStateOf<CollectionSheet?>(null) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
@@ -298,6 +308,7 @@ private fun CollectionEditor() {
             }.onFailure { notice = "تعذر حفظ الكشف السابق" }
         }) { Text("حفظ وفتح كشف جديد") }
         OutlinedButton(onClick = { backup.launch("CashTracker-backup-" + LocalDate.now() + ".zip") }) { Text("تصدير نسخة احتياطية") }
+        OutlinedButton(onClick = { restoreBackup.launch(arrayOf("application/zip","application/octet-stream")) }) { Text("استعادة نسخة احتياطية") }
         Text("النسخة غير مشفرة؛ احفظها في مكان خاص")
         Text("الكشوف المحفوظة")
         savedIds.forEach { id ->
