@@ -36,6 +36,8 @@ class MainActivity : ComponentActivity() {
 private fun CollectionEditor() {
     val context = LocalContext.current
     val store = remember(context) { CollectionStore(context) }
+    val customerStore = remember(context) { CustomerStore(context) }
+    var customers by remember { mutableStateOf(runCatching { customerStore.read() }.getOrDefault(emptyList())) }
     var sheetId by remember { mutableStateOf(UUID.randomUUID().toString()) }
     var sheetNumber by remember { mutableStateOf("") }
     var date by remember { mutableStateOf(LocalDate.now()) }
@@ -46,6 +48,8 @@ private fun CollectionEditor() {
     var customer by remember { mutableStateOf("") }
     var number by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
+    var method by remember { mutableStateOf(PaymentMethod.CASH) }
+    var reference by remember { mutableStateOf("") }
     var paid by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     val invoices = remember { mutableStateListOf<Invoice>() }
@@ -70,19 +74,36 @@ private fun CollectionEditor() {
         Text(sheet.date.toString())
         HorizontalDivider()
         OutlinedTextField(customer, { customer = it }, label = { Text("اسم العميل") }, modifier = Modifier.fillMaxWidth())
+        if (customer.isNotBlank()) {
+            CatalogSearch.matches(customers, customer).filter { it.name != customer }.take(5).forEach { match ->
+                TextButton(onClick = { customer = match.name }) { Text(match.name) }
+            }
+        }
         OutlinedTextField(number, { number = it }, label = { Text("رقم الفاتورة") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(amount, { amount = it }, label = { Text("قيمة الفاتورة") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(paid, { paid = it }, label = { Text("السداد") }, modifier = Modifier.fillMaxWidth())
+        Row {
+            PaymentMethod.entries.forEach { m ->
+                FilterChip(selected = method == m, onClick = { method = m }, label = { Text(when(m) {
+                    PaymentMethod.CASH -> "نقدي"
+                    PaymentMethod.FAWRY -> "فوري"
+                    PaymentMethod.OTHER -> "أخرى"
+                }) })
+            }
+        }
+        if (method != PaymentMethod.CASH) OutlinedTextField(reference, { reference = it }, label = { Text("رقم عملية السداد") })
         Button(onClick = {
             runCatching {
                 val value = amount.toBigDecimal()
                 val payment = if (paid.isBlank()) BigDecimal.ZERO else paid.toBigDecimal()
                 require(payment.signum() >= 0)
                 val invoice = Invoice(customer = Customer(name = customer.trim()), number = number.trim(), amount = value,
-                    payments = if (payment.signum() == 0) emptyList() else listOf(Payment(amount = payment, method = PaymentMethod.CASH)))
-                require(invoices.none { it.customer.name == invoice.customer.name && it.number == invoice.number })
-                invoices.add(invoice)
-            }.onSuccess { customer = ""; number = ""; amount = ""; paid = ""; error = "" }
+                    payments = if (payment.signum() == 0) emptyList() else listOf(Payment(amount = payment, method = method, reference = reference.trim())))
+                require(invoices.none { CatalogSearch.normalize(it.customer.name) == CatalogSearch.normalize(invoice.customer.name) && it.number == invoice.number })
+                val savedCustomer = customerStore.add(invoice.customer.name)
+                customers = customerStore.read()
+                invoices.add(invoice.copy(customer = savedCustomer))
+            }.onSuccess { customer = ""; number = ""; amount = ""; paid = ""; reference = ""; error = "" }
                 .onFailure { error = "راجع البيانات وتأكد من عدم تكرار الفاتورة" }
         }, modifier = Modifier.fillMaxWidth()) { Text("إضافة فاتورة") }
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
