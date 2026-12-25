@@ -27,6 +27,6 @@ jobs:
       - run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: CashTracker-1.0.0-debug
+          name: CashTracker-1.0.0-drive-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
