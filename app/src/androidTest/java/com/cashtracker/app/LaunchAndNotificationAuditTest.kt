@@ -168,12 +168,30 @@ class LaunchAndNotificationAuditTest {
             awaitSystem("رسالة اختبار محلية")
             awaitText("رسالة اختبار محلية")
             capture("internal-notice")
-            compose.onNodeWithText("عرض الإشعارات").performClick()
-            awaitText("الإشعارات")
+            assertTrue(CashNoticeInbox.isPending(c,"fixture-ordinary"))
+            // Two ordinary messages must not overwrite each other; internal-only
+            // never appears in the Android notification shade.
+            instrumentation.runOnMainSync{
+                AppCoreInstallation.postOrdinaryNotice(c,AppNotice("fixture-internal","رسالة داخلية فقط","محتوى كامل للاختبار",NoticePresentation.INTERNAL))
+            }
+            assertTrue(CashNoticeInbox.isPending(c,"fixture-internal"))
+            assertFalse(manager.activeNotifications.any{it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()=="رسالة داخلية فقط"})
+            compose.onNodeWithText("رسالة اختبار محلية").assertIsDisplayed()
+            it.recreate()
+            awaitText("رسالة اختبار محلية")
+            compose.onNodeWithText("تم").performClick()
+            awaitText("رسالة داخلية فقط")
+            assertFalse(CashNoticeInbox.isPending(c,"fixture-ordinary"))
+            compose.onNodeWithText("تم").performClick()
+            assertFalse(CashNoticeInbox.isPending(c,"fixture-internal"))
+            instrumentation.runOnMainSync{
+                AppCoreInstallation.postOrdinaryNotice(c,AppNotice("fixture-external","رسالة خارجية فقط","محتوى خارجي",NoticePresentation.EXTERNAL))
+            }
+            awaitSystem("رسالة خارجية فقط")
+            assertFalse(CashNoticeInbox.isPending(c,"fixture-external"))
+            compose.onNodeWithText("رسالة خارجية فقط").assertDoesNotExist()
             assertTrue(CashNoticeInbox.read(c).any{it.id=="fixture-ordinary"})
-            compose.onNodeWithContentDescription("رجوع").performClick()
-            awaitText("الإعدادات")
-
+            
             // Verified-release fixture engages the Android and in-app paths without publishing anything.
             val next=BuildConfig.VERSION_CODE.toLong()+1
             val release=AppCoreContract.Release(2,"cashtracker","android","production","published",next,false,0,
@@ -184,6 +202,8 @@ class LaunchAndNotificationAuditTest {
             awaitText("تحديث CashTracker متاح")
             capture("internal-update")
             assertTrue(CashNoticeInbox.read(c).any{it.id=="update_"+next&&it.update})
+            compose.onNodeWithText("تم").performClick()
+            assertFalse(CashNoticeInbox.isPending(c,"update_"+next))
         }
     }
 
