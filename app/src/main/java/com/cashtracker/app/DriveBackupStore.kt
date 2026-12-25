@@ -1,0 +1,89 @@
+package com.cashtracker.app
+
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import org.json.JSONObject
+
+class DriveBackupStore(private val token: String) {
+    private val base = "https://www.googleapis.com/drive/v3"
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+    private fun request(url: String, method: String = "GET"): HttpURLConnection =
+        (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            setRequestProperty("Authorization", "Bearer $token")
+            connectTimeout = 20000
+            readTimeout = 60000
+            instanceFollowRedirects = false
+        }
+    private fun json(c: HttpURLConnection): JSONObject = try {
+        check(c.responseCode in 200..299) { "Drive HTTP ${c.responseCode}" }
+        JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+    } finally { c.disconnect() }
+    private fun list(query: String): List<JSONObject> {
+        val result = mutableListOf<JSONObject>()
+        var page = ""
+        do {
+            val response = json(request("$base/files?q=${enc(query)}&fields=nextPageToken,files(id,name,createdTime)&pageSize=100" +
+                if (page.isBlank()) "" else "&pageToken=${enc(page)}"))
+            val files = response.getJSONArray("files")
+            for (i in 0 until files.length()) result.add(files.getJSONObject(i))
+            page = response.optString("nextPageToken")
+        } while (page.isNotBlank())
+        return result
+    }
+    private fun folder(): String {
+        val query = "trashed = false and mimeType = 'application/vnd.google-apps.folder' and 'root' in parents and appProperties has { key='ctKind' and value='backupFolderV1' }"
+        val found = list(query)
+        require(found.size <= 1) { "Multiple CashTracker backup folders" }
+        if (found.isNotEmpty()) return found.single().getString("id")
+        val c = request("$base/files?fields=id", "POST")
+        c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json")
+        val meta = JSONObject().put("name","CashTracker").put("mimeType","application/vnd.google-apps.folder")
+            .put("appProperties",JSONObject().put("ctKind","backupFolderV1"))
+        c.outputStream.use { it.write(meta.toString().toByteArray()) }
+        return json(c).getString("id")
+    }
+    fun upload(file: File): String {
+        val parent = folder()
+        val boundary = "ct-" + java.util.UUID.randomUUID()
+        val meta = JSONObject().put("name","CashTracker-" + java.time.Instant.now().toString().replace(':','-') + ".ctbackup")
+            .put("parents",org.json.JSONArray().put(parent))
+            .put("appProperties",JSONObject().put("ctKind","encryptedBackupV1"))
+        val c = request("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id","POST")
+        c.doOutput = true
+        c.setChunkedStreamingMode(32768)
+        c.setRequestProperty("Content-Type","multipart/related; boundary=$boundary")
+        c.outputStream.use { out ->
+            out.write(("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n--$boundary\r\nContent-Type: application/octet-stream\r\n\r\n").toByteArray())
+            file.inputStream().use { it.copyTo(out) }
+            out.write("\r\n--$boundary--\r\n".toByteArray())
+        }
+        return json(c).getString("id")
+    }
+    fun downloadLatest(destination: File) {
+        val parent = folder()
+        require(parent.matches(Regex("[A-Za-z0-9_-]+")))
+        val files = list("trashed = false and '$parent' in parents and appProperties has { key='ctKind' and value='encryptedBackupV1' }")
+        val latest = files.maxByOrNull { it.optString("createdTime") } ?: error("No CashTracker backups")
+        val id = latest.getString("id")
+        require(id.matches(Regex("[A-Za-z0-9_-]+")))
+        val c = request("$base/files/$id?alt=media")
+        try {
+            check(c.responseCode == 200) { "Drive HTTP ${c.responseCode}" }
+            c.inputStream.use { input -> destination.outputStream().use { out ->
+                val buffer = ByteArray(32768)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    total += n
+                    require(total <= 540L * 1024 * 1024)
+                    out.write(buffer,0,n)
+                }
+            } }
+        } finally { c.disconnect() }
+    }
+}
