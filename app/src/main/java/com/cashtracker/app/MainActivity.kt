@@ -178,6 +178,13 @@ private fun CollectionEditor() {
         }
         receiptPayment = null
     }
+    val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if(uri != null) runCatching {
+            draftStore.save(draft)
+            store.save(sheet)
+            requireNotNull(context.contentResolver.openOutputStream(uri,"wt")).use { BackupExport.write(context,it) }
+        }.onSuccess { notice = "تم تصدير النسخة الاحتياطية" }.onFailure { notice = "تعذر تصدير النسخة الاحتياطية" }
+    }
     var includeReceipts by remember { mutableStateOf(true) }
     var exportSheet by remember { mutableStateOf<CollectionSheet?>(null) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
@@ -290,6 +297,8 @@ private fun CollectionEditor() {
                 notice = "تم حفظ الكشف السابق وفتح كشف جديد"
             }.onFailure { notice = "تعذر حفظ الكشف السابق" }
         }) { Text("حفظ وفتح كشف جديد") }
+        OutlinedButton(onClick = { backup.launch("CashTracker-backup-" + LocalDate.now() + ".zip") }) { Text("تصدير نسخة احتياطية") }
+        Text("النسخة غير مشفرة؛ احفظها في مكان خاص")
         Text("الكشوف المحفوظة")
         savedIds.forEach { id ->
             TextButton(onClick = {
