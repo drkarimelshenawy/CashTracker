@@ -66,6 +66,62 @@ private fun CollectionEditor() {
     }
     val receiptStore = remember(context) { ReceiptStore(context) }
     var receiptPayment by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var editInvoice by remember { mutableStateOf<Invoice?>(null) }
+    editInvoice?.let { old ->
+        var editedNumber by remember(old.id) { mutableStateOf(old.number) }
+        var editedAmount by remember(old.id) { mutableStateOf(old.amount.toPlainString()) }
+        var editedNotes by remember(old.id) { mutableStateOf(old.notes) }
+        var editError by remember(old.id) { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { editInvoice = null }, title = { Text("تعديل الفاتورة") },
+            text = { Column {
+                OutlinedTextField(editedNumber,{ editedNumber = it },label = { Text("رقم الفاتورة") })
+                OutlinedTextField(editedAmount,{ editedAmount = it },label = { Text("قيمة الفاتورة") })
+                OutlinedTextField(editedNotes,{ editedNotes = it },label = { Text("الملاحظات") })
+                Text(editError)
+            } }, confirmButton = { TextButton(onClick = {
+                runCatching {
+                    val i = invoices.indexOfFirst { it.id == old.id }; require(i >= 0)
+                    val current = invoices[i]
+                    val updated = current.copy(number = editedNumber.trim(),amount = editedAmount.toBigDecimal(),notes = editedNotes.trim())
+                    require(invoices.none { it.id != updated.id && it.customer.id == updated.customer.id && it.number == updated.number })
+                    invoices[i] = updated
+                }.onSuccess { editInvoice = null }.onFailure { editError = "راجع البيانات أو رقم الفاتورة المكرر" }
+            }) { Text("حفظ") } }, dismissButton = { TextButton(onClick = { editInvoice = null }) { Text("إلغاء") } })
+    }
+    var editPayment by remember { mutableStateOf<Pair<String,Payment>?>(null) }
+    editPayment?.let { (invoiceId, old) ->
+        var value by remember(old.id) { mutableStateOf(old.amount.toPlainString()) }
+        var ref by remember(old.id) { mutableStateOf(old.reference) }
+        var err by remember(old.id) { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { editPayment = null }, title = { Text("تعديل دفعة السداد") },
+            text = { Column {
+                OutlinedTextField(value,{ value = it },label = { Text("المبلغ") })
+                OutlinedTextField(ref,{ ref = it },label = { Text("الرقم المرجعي") })
+                Text(err)
+            } }, confirmButton = { TextButton(onClick = {
+                runCatching {
+                    val i = invoices.indexOfFirst { it.id == invoiceId }; require(i >= 0)
+                    val current = invoices[i]
+                    require(current.payments.any { it.id == old.id })
+                    val updated = old.copy(amount = value.toBigDecimal(),reference = ref.trim())
+                    require(updated.reference.isBlank() || current.payments.none { it.id != old.id && it.method == old.method && it.reference == updated.reference })
+                    invoices[i] = current.copy(payments = current.payments.map { if(it.id == old.id) updated else it })
+                }.onSuccess { editPayment = null }.onFailure { err = "راجع المبلغ والرقم المرجعي" }
+            }) { Text("حفظ") } }, dismissButton = { TextButton(onClick = { editPayment = null }) { Text("إلغاء") } })
+    }
+    var pendingDelete by remember { mutableStateOf<Pair<String,String?>?>(null) }
+    pendingDelete?.let { (invoiceId,paymentId) ->
+        AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("تأكيد الحذف") },
+            text = { Text("سيتم حذف السجل من الكشف وإعادة حساب الإجماليات. المرفقات الأصلية ستظل محفوظة محلياً.") },
+            confirmButton = { TextButton(onClick = {
+                val i = invoices.indexOfFirst { it.id == invoiceId }
+                if(i >= 0) {
+                    if(paymentId == null) invoices.removeAt(i)
+                    else invoices[i] = invoices[i].copy(payments = invoices[i].payments.filterNot { it.id == paymentId })
+                }
+                pendingDelete = null
+            }) { Text("حذف") } }, dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("إلغاء") } })
+    }
     var additionalPayment by remember { mutableStateOf<String?>(null) }
     additionalPayment?.let { id ->
         var extraAmount by remember(id) { mutableStateOf("") }
@@ -183,6 +239,8 @@ private fun CollectionEditor() {
                     Text("القيمة: " + invoice.amount.toPlainString() + " | السداد: " + invoice.paid.toPlainString())
                     Text(invoice.statusArabic)
                     invoice.payments.forEach { p -> Text(p.amount.toPlainString() + " — " + when(p.method) { PaymentMethod.CASH -> "نقدي"; PaymentMethod.FAWRY -> "فوري"; PaymentMethod.OTHER -> "أخرى" } + " " + p.reference) }
+                    invoice.payments.forEach { p -> Row { TextButton(onClick = { editPayment = invoice.id to p }) { Text("تعديل دفعة " + p.amount.toPlainString()) }; TextButton(onClick = { pendingDelete = invoice.id to p.id }) { Text("حذف الدفعة") } } }
+                    TextButton(onClick = { editInvoice = invoice }) { Text("تعديل الفاتورة") }
                     TextButton(onClick = { additionalPayment = invoice.id }) { Text("إضافة دفعة سداد") }
                     invoice.payments.filter { it.method == PaymentMethod.FAWRY }.forEach { payment ->
                         val receipts = remember(payment.id, receiptRevision) { receiptStore.list(payment.id) }
@@ -196,7 +254,7 @@ private fun CollectionEditor() {
                             }.onFailure { notice = "تعذر حفظ الكشف قبل إرفاق الإيصال" }
                         }) { Text("إرفاق إيصال فوري") }
                     }
-                    TextButton(onClick = { invoices.remove(invoice) }) { Text("حذف") }
+                    TextButton(onClick = { pendingDelete = invoice.id to null }) { Text("حذف") }
                 }
             }
         }
