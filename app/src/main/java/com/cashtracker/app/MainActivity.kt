@@ -193,6 +193,55 @@ private fun CollectionEditor() {
         finally { file?.delete(); cameraPath = null; receiptPayment = null }
     }
     var backupPassword by remember { mutableStateOf("") }
+    var cloudBusy by remember { mutableStateOf(false) }
+    var cloudRestore by remember { mutableStateOf(false) }
+    val activity = context as ComponentActivity
+    val driveSession = remember(activity) { GoogleDriveSession(activity) }
+    fun runCloud(token: String) {
+        val restore = cloudRestore
+        val password = backupPassword
+        if (!restore) {
+            val saved = runCatching { draftStore.save(draft); store.save(sheet) }
+            if (saved.isFailure) { cloudBusy = false; notice = "تعذر حفظ البيانات"; return }
+        }
+        Thread {
+            val result = runCatching {
+                val encrypted = File.createTempFile("cloud-", ".ctbackup", context.cacheDir)
+                val zip = File.createTempFile("cloud-", ".zip", context.cacheDir)
+                try {
+                    val drive = DriveBackupStore(token)
+                    if (restore) {
+                        drive.downloadLatest(encrypted)
+                        encrypted.inputStream().use { input -> zip.outputStream().use { BackupCrypto.decrypt(input,it,password) } }
+                        zip.inputStream().use { BackupRestore.restore(context,it) }
+                    } else {
+                        zip.outputStream().use { BackupExport.write(context,it) }
+                        zip.inputStream().use { input -> encrypted.outputStream().use { BackupCrypto.encrypt(input,it,password) } }
+                        drive.upload(encrypted)
+                    }
+                } finally { encrypted.delete(); zip.delete() }
+            }
+            activity.runOnUiThread {
+                cloudBusy = false
+                if (result.isSuccess) {
+                    notice = if (restore) "تمت الاستعادة من Google Drive" else "تم رفع النسخة المشفرة إلى Google Drive"
+                    if (restore) activity.recreate()
+                } else notice = "تعذر تنفيذ العملية على Google Drive؛ تحقق من الاتصال وكلمة المرور وتعارض البيانات"
+            }
+        }.start()
+    }
+    val driveConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            runCatching { driveSession.complete(result.data) }.onSuccess { runCloud(it) }.onFailure { cloudBusy = false; notice = "تعذر تفويض Google Drive" }
+        } else { cloudBusy = false; notice = "تم إلغاء التفويض" }
+    }
+    fun startCloud(restore: Boolean) {
+        cloudRestore = restore
+        cloudBusy = true
+        driveSession.authorize({ runCloud(it) }, { pending ->
+            driveConsent.launch(androidx.activity.result.IntentSenderRequest.Builder(pending.intentSender).build())
+        }, { cloudBusy = false; notice = "تعذر الاتصال بحساب Google" })
+    }
     val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if(uri != null) runCatching {
             draftStore.save(draft)
@@ -239,7 +288,7 @@ private fun CollectionEditor() {
         Text("CashTracker", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(16.dp))
         TabRow(selectedTabIndex = section) {
             listOf("التحصيل","الكشوف","النسخ الاحتياطي").forEachIndexed { index,label ->
-                Tab(selected = section == index,onClick = { section = index },text = { Text(label) })
+                Tab(selected = section == index,enabled = !cloudBusy,onClick = { section = index },text = { Text(label) })
             }
         }
         key(section) {
@@ -373,6 +422,11 @@ private fun CollectionEditor() {
         OutlinedTextField(backupPassword,{ backupPassword = it },label = { Text("كلمة مرور النسخة الاحتياطية") },visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),singleLine = true)
         OutlinedButton(enabled = backupPassword.length >= 8,onClick = { backup.launch("CashTracker-backup-" + LocalDate.now() + ".ctbackup") }) { Text("تصدير نسخة احتياطية") }
         OutlinedButton(enabled = backupPassword.length >= 8,onClick = { restoreBackup.launch(arrayOf("*/*")) }) { Text("استعادة نسخة احتياطية") }
+        HorizontalDivider()
+        Text("Google Drive", style = MaterialTheme.typography.titleMedium)
+        OutlinedButton(enabled = !cloudBusy && backupPassword.length >= 8, onClick = { startCloud(false) }) { Text("رفع نسخة مشفرة إلى Google Drive") }
+        OutlinedButton(enabled = !cloudBusy && backupPassword.length >= 8, onClick = { startCloud(true) }) { Text("استعادة أحدث نسخة من Google Drive") }
+        if (cloudBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Text("احتفظ بكلمة المرور؛ لا يمكن استعادة النسخة المشفرة بدونها (8 أحرف على الأقل)")
         }
         if(section == 1) {
