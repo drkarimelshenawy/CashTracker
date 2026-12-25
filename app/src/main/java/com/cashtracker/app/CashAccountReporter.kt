@@ -11,7 +11,7 @@ import java.net.URL
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
-/** Explicit fresh Google sign-in + unchecked-by-default consent; no device/financial data or tokens stored. */
+/** Explicit successful Google sign-in or re-authentication; account privacy policy available; no device/financial data or tokens stored. */
 internal object CashAccountReporter {
     @Volatile private var installed = false
     @Synchronized private fun installAttestation() {

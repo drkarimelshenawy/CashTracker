@@ -29,5 +29,9 @@ class CashOnboardingPolicyTest {
         assertFalse(CashOnboardingPolicy.canFinish(" ","1",true))
         assertFalse(CashOnboardingPolicy.canFinish("المندوب"," ",true))
         assertTrue(CashOnboardingPolicy.canFinish("المندوب","1",true))
+        assertFalse(CashOnboardingPolicy.canFinish("المندوب","abc",true))
+        assertFalse(CashOnboardingPolicy.canFinish("المندوب","6x38",true))
+        assertTrue(CashOnboardingPolicy.canFinish("المندوب","٠٦٣٨",true))
+        assertEquals("0638",invoiceDigits("x٠٦٣٨!"))
     }
 }

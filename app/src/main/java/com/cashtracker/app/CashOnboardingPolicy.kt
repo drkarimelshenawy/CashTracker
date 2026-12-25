@@ -21,5 +21,5 @@ internal object CashOnboardingPolicy {
         if(!notificationsEnabled)NOTIFICATIONS else saved.coerceIn(NOTIFICATIONS,REPRESENTATIVE)
 
     fun canFinish(name:String,code:String,notificationsEnabled:Boolean):Boolean =
-        notificationsEnabled&&name.isNotBlank()&&code.isNotBlank()
+        notificationsEnabled&&name.isNotBlank()&&isInvoiceDigits(code)
 }

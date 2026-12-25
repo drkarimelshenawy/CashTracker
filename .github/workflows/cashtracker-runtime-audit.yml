@@ -1,4 +1,5 @@
 name: CashTracker internal Android runtime audit
+# Re-run the three-step welcome after account simplification and mixed-text numeric code filtering.
 on:
   workflow_dispatch:
   push:

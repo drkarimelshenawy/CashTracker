@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -63,7 +64,7 @@ internal object CashOnboardingPrefs {
     fun finish(c:Context,name:String,code:String):Boolean {
         if(!CashOnboardingPolicy.canFinish(name,code,AppCoreInstallation.enabled(c)))return false
         // Same representative preferences used by normal Settings. Do not edit drafts or saved sheets.
-        if(!profile(c).edit().putString("name",name.trim()).putString("code",code.trim()).commit())return false
+        if(!profile(c).edit().putString("name",name.trim()).putString("code",invoiceDigits(code)).commit())return false
         return prefs(c).edit().putBoolean("completed",true).commit()
     }
 }
@@ -77,12 +78,12 @@ internal object CashOnboardingPrefs {
     var reportMessage by remember{mutableStateOf("")}
     var account by remember{mutableStateOf(GoogleAccountSession.current(activity))}
     var linked by remember{mutableStateOf(CashSyncPrefs.linked(activity))}
-    var registryConsent by remember{mutableStateOf(false)}
+    var accountPrivacy by remember{mutableStateOf(false)}
     var confirmDrive by remember{mutableStateOf(false)}
     var requestedDriveUid by rememberSaveable{mutableStateOf<String?>(null)}
     var settingsPending by rememberSaveable{mutableStateOf(false)}
     var representative by rememberSaveable{mutableStateOf(CashOnboardingPrefs.representativeName(activity))}
-    var repCode by rememberSaveable{mutableStateOf(CashOnboardingPrefs.representativeCode(activity))}
+    var repCode by rememberSaveable{mutableStateOf(CashOnboardingPrefs.representativeCode(activity).let{if(isInvoiceDigits(it))invoiceDigits(it) else ""})}
 
     fun go(next:Int){
         step=next
@@ -146,28 +147,27 @@ internal object CashOnboardingPrefs {
     }
 
     fun signIn(){
-        val consent=registryConsent
         busy=true;message="";reportMessage=""
         scope.launch{
             try{
                 val signed=GoogleAccountSession.signIn(activity)
                 account=signed;linked=CashSyncPrefs.linked(activity)
                 message="تم تسجيل الدخول إلى حسابك."
-                // Use the same verified account reporter as Settings. The registry is a separate opt-in.
-                if(consent&&AppCoreInstallation.configured()){
-                    reportMessage="جارٍ تأكيد تسجيل الحساب في AppCore…"
+                // Registration follows an explicit successful Google sign-in only.
+                if(AppCoreInstallation.configured()){
+                    reportMessage="جارٍ تأكيد الحساب…"
                     reportScope.launch {
                         val saved=try{CashAccountReporter.register(activity,signed.email,true)}
                             catch(e:CancellationException){throw e}
                             catch(_:Exception){false}
-                        reportMessage=if(saved)"تم تأكيد تسجيل الحساب في AppCore."
-                        else "لم يتأكد تسجيل الحساب في AppCore؛ يمكنك إعادة المحاولة من إعدادات الحساب."
+                        reportMessage=if(saved)"تم تأكيد الحساب."
+                        else "لم يتأكد ربط الحساب؛ يمكنك إعادة المحاولة من إعدادات الحساب."
                     }
                 }
             }catch(e:CancellationException){throw e}
             catch(_:androidx.credentials.exceptions.GetCredentialCancellationException){message="تم إلغاء تسجيل الدخول. يمكنك التخطي والمحاولة لاحقًا."}
             catch(_:Exception){message="تعذر تسجيل الدخول الآن. يمكنك التخطي والعمل دون إنترنت."}
-            finally{busy=false;registryConsent=false}
+            finally{busy=false}
         }
     }
 
@@ -251,16 +251,9 @@ internal object CashOnboardingPrefs {
                             val signed=account
                             if(signed==null){
                                 Text("ننصح بربط حساب Google الشخصي، لتسهيل استعادة بياناتك بعد ربط Drive. ويمكنك استخدام التطبيق دون حساب.")
-                                if(AppCoreInstallation.configured()){
-                                    Row(verticalAlignment=Alignment.CenterVertically){
-                                        Checkbox(checked=registryConsent,onCheckedChange={registryConsent=it},enabled=!busy)
-                                        Text("أوافق على تسجيل اسمي وبريدي الموثق في AppCore للتعريف بالحساب والدعم.",
-                                            modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
-                                    }
-                                    Text("اختياري، لا يشمل بيانات التحصيل أو الصور. يمكنك طلب حذف السجل عبر AppCore.web@gmail.com.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
                                 Button(enabled=!busy,onClick=::signIn,modifier=Modifier.fillMaxWidth()){Text("تسجيل الدخول باستخدام Google")}
                                 TextButton(enabled=!busy,onClick={go(CashOnboardingPolicy.REPRESENTATIVE)},modifier=Modifier.fillMaxWidth()){Text("تخطي الآن")}
+                                TextButton(enabled=!busy,onClick={accountPrivacy=true},modifier=Modifier.align(Alignment.CenterHorizontally)){Text("سياسة الخصوصية",style=MaterialTheme.typography.labelSmall)}
                             }else{
                                 DetailLine("الحساب",signed.email)
                                 if(linked){
@@ -280,9 +273,9 @@ internal object CashOnboardingPrefs {
                             Text("تُستخدم تلقائيًا عند إنشاء كشف توريد جديد. يمكنك تعديلها من إعدادات التطبيق لاحقًا.")
                             OutlinedTextField(representative,{representative=it},label={Text("اسم المندوب")},
                                 modifier=Modifier.fillMaxWidth().testTag("welcome-agent-name"),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next))
-                            OutlinedTextField(repCode,{repCode=it},label={Text("كود المندوب")},
-                                modifier=Modifier.fillMaxWidth().testTag("welcome-agent-code"),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done))
-                            Button(enabled=representative.isNotBlank()&&repCode.isNotBlank(),modifier=Modifier.fillMaxWidth(),onClick={
+                            OutlinedTextField(repCode,{repCode=invoiceDigits(it)},label={Text("كود المندوب")},
+                                modifier=Modifier.fillMaxWidth().testTag("welcome-agent-code"),singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number,imeAction=ImeAction.Done))
+                            Button(enabled=representative.isNotBlank()&&isInvoiceDigits(repCode),modifier=Modifier.fillMaxWidth(),onClick={
                                 if(!AppCoreInstallation.enabled(activity)){
                                     go(CashOnboardingPolicy.NOTIFICATIONS);message="فعّل الإشعارات أولًا للمتابعة."
                                 }else if(CashOnboardingPrefs.finish(activity,representative,repCode))onComplete()
@@ -296,6 +289,7 @@ internal object CashOnboardingPrefs {
             }
         }
     }
+    if(accountPrivacy)CashAccountPrivacyDialog{accountPrivacy=false}
     if(confirmDrive)AlertDialog(onDismissRequest={confirmDrive=false},
         title={Text("ربط Google Drive والمزامنة؟")},
         text={Text("قد تُرفع بيانات التحصيل والعملاء والمرفقات المحفوظة إلى حساب "+account?.email+". كلمة سر المزامنة اختيارية، ولن تُستبدل البيانات المتعارضة تلقائيًا.")},

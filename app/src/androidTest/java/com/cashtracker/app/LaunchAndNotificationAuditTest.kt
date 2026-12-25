@@ -79,7 +79,7 @@ class LaunchAndNotificationAuditTest {
             awaitText("بيانات المندوب")
             capture("representative")
             compose.onNodeWithTag("welcome-agent-name").performTextInput("مندوب الاختبار")
-            compose.onNodeWithTag("welcome-agent-code").performTextInput("638")
+            compose.onNodeWithTag("welcome-agent-code").performTextInput("A٦٣٨")
             compose.onNodeWithText("ابدأ استخدام CashTracker").performScrollTo().performClick()
             awaitText("مرحبًا، مندوب الاختبار")
             assertEquals("638",c.getSharedPreferences("cashtracker_agent_profile",Context.MODE_PRIVATE).getString("code",null))

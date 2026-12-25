@@ -638,9 +638,11 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     }
     var historyCustomer by remember { mutableStateOf<Customer?>(null) }
     fun hasPendingInvoice() = customer.isNotBlank()||number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank()
+    // Preserve an unchanged historical header; new or edited representative codes must be numeric.
+    fun validSheetAgentCode():Boolean = isInvoiceDigits(code) || (code.isNotBlank() && sheetId in savedIds && runCatching{store.read(sheetId).agentCode==code}.getOrDefault(false))
     fun saveCurrentSheet(){
         if(hasPendingInvoice()){notice="أضف الفاتورة الحالية أولًا، ثم احفظ الكشف";return}
-        runCatching { require(agent.isNotBlank()&&code.isNotBlank()&&sheet.number.isNotBlank());store.save(sheet) }
+        runCatching { require(agent.isNotBlank()&&validSheetAgentCode()&&sheet.number.isNotBlank());store.save(sheet) }
             .onSuccess {
                 savedIds=store.ids();notice="";historyCustomer=null;section=1
                 android.widget.Toast.makeText(context,"تم حفظ الكشف",android.widget.Toast.LENGTH_SHORT).show()
@@ -654,7 +656,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     fun persistCurrentForSwitch(){
         // Never create an empty saved sheet simply because a suggested number exists.
         if(invoices.isNotEmpty()||sheetId in store.ids()){
-            require((sheet.number.isNotBlank()||sheetId in store.ids())&&agent.isNotBlank()&&code.isNotBlank())
+            require((sheet.number.isNotBlank()||sheetId in store.ids())&&agent.isNotBlank()&&validSheetAgentCode())
             store.save(sheet)
         }
     }
@@ -685,7 +687,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     }
     fun startNewSheet(requested:String?=null) {
         if(hasPendingInvoice()){notice="أكمل الفاتورة الحالية أولًا";return}
-        if(defaultAgent.isBlank()||defaultCode.isBlank()){notice="أكمل بيانات المندوب الافتراضي أولًا";section=8;return}
+        if(defaultAgent.isBlank()||!isInvoiceDigits(defaultCode)){notice="أكمل بيانات المندوب الافتراضي أولًا";section=8;return}
         runCatching {
             persistCurrentForSwitch()
             val chosen=requested ?: store.nextNumber()
@@ -694,7 +696,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             chosen
         }.onSuccess { chosen ->
             savedIds=store.ids();sheetId=UUID.randomUUID().toString();sheetNumber=chosen;date=LocalDate.now()
-            agent=defaultAgent;code=defaultCode;invoices.clear()
+            agent=defaultAgent;code=invoiceDigits(defaultCode);invoices.clear()
             customer="";number="";amount="";paid="";reference="";notes="";error="";method=PaymentMethod.CASH
             notice="";editorStartsWithRecords=false;recordsOnly=false;enterEditor();numberPicker=false
         }.onFailure{notice=if(it is DuplicateCollectionNumberException)"رقم الكشف موجود؛ اختر الكشف من القائمة" else "تعذر حفظ الكشف السابق أو اقتراح رقم جديد"}
@@ -959,13 +961,13 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             var profileCode by remember { mutableStateOf(defaultCode) }
             FormGroup("الملف التعريفي"){
                 OutlinedTextField(profileName,{profileName=it},label={Text("اسم المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true)
-                OutlinedTextField(profileCode,{profileCode=it},label={Text("كود المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true)
+                OutlinedTextField(profileCode,{profileCode=invoiceDigits(it)},label={Text("كود المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
                 Text("لن يؤدي تغيير المندوب الافتراضي إلى تعديل أي كشف محفوظ.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(enabled=profileName.isNotBlank()&&profileCode.isNotBlank(),onClick={
+            Button(enabled=profileName.isNotBlank()&&isInvoiceDigits(profileCode),onClick={
                 runCatching {
                     val name=profileName.trim()
-                    val value=profileCode.trim()
+                    val value=invoiceDigits(profileCode)
                     require(agentPrefs.edit().putString("name",name).putString("code",value).commit())
                     defaultAgent=name;defaultCode=value
                     if(invoices.isEmpty()&&sheetId !in savedIds&&customer.isBlank()&&number.isBlank()&&amount.isBlank()&&paid.isBlank()&&notes.isBlank()&&reference.isBlank()){
@@ -982,7 +984,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             CashReports(savedIds,store,onOpen={id->openSavedSheet(id)})
         }
         if(section == 0) {
-        var showSheetAgent by remember(sheetId){mutableStateOf(agent.isBlank()||code.isBlank())}
+        var showSheetAgent by remember(sheetId){mutableStateOf(agent.isBlank()||!validSheetAgentCode())}
         Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
             Column(Modifier.padding(horizontal=10.dp,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -991,7 +993,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 }
                 if(showSheetAgent){
                     OutlinedTextField(agent,{agent=it},label={Text("اسم المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true)
-                    OutlinedTextField(code,{code=it},label={Text("كود المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true)
+                    OutlinedTextField(code,{code=invoiceDigits(it)},label={Text("كود المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
                     OutlinedButton(onClick={numberChoice="";notice="";numberPicker=true},modifier=Modifier.weight(1f).heightIn(min=48.dp),shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=4.dp)){
@@ -1351,7 +1353,7 @@ private fun CashAboutScreen() {
             Text("بيانات العمل",style=MaterialTheme.typography.titleSmall)
             Text("يحفظ التطبيق بيانات المندوب والعملاء والفواتير والمدفوعات والمرفقات في مساحة التطبيق على الجهاز. يمكنك العمل دون ربط Google Drive.")
             Text("حساب التطبيق",style=MaterialTheme.typography.titleSmall)
-            Text("عند ربط حساب Google يمكنك اختيار الموافقة على تسجيل اسمك وبريدك الموثق في AppCore للتعريف بالحساب والدعم. لا تُرسل بيانات العمل إلى هذا السجل. يمكن طلب حذف السجل عبر بريد الدعم، وتسجيل الخروج لا يحذف بيانات العمل أو السجل المركزي.")
+            Text("عند تسجيل الدخول بحساب Google، يُسجّل اسمك وبريدك الموثق في AppCore للتعريف بالحساب والدعم. لا تُرسل بيانات العمل إلى هذا السجل. يمكن طلب حذف السجل عبر بريد الدعم، وتسجيل الخروج لا يحذف بيانات العمل أو السجل المركزي.")
             Text("النسخ الاحتياطي والاستعادة",style=MaterialTheme.typography.titleSmall)
             Text("يمكنك حفظ نسخة احتياطية محليًا أو رفعها إلى Google Drive بموافقتك. التشفير بكلمة مرور اختياري. احتفظ بالنسخ غير المشفرة في مكان خاص، وبكلمة مرور النسخة المشفرة لاستعادتها.")
             Text("ملفات PDF والمشاركة",style=MaterialTheme.typography.titleSmall)
