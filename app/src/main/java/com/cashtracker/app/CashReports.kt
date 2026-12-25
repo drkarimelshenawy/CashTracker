@@ -12,7 +12,7 @@ import java.math.BigDecimal
 import java.time.LocalDate
 
 @Composable
-internal fun CashReports(savedIds: List<String>, store: CollectionStore) {
+internal fun CashReports(savedIds: List<String>, store: CollectionStore, onOpen:(String)->Unit) {
     val reads = remember(savedIds) { savedIds.map { runCatching { store.read(it) } } }
     val today = LocalDate.now()
     var period by remember { mutableIntStateOf(0) }
@@ -33,8 +33,15 @@ internal fun CashReports(savedIds: List<String>, store: CollectionStore) {
     val total = rows.fold(BigDecimal.ZERO) { sum, row -> sum + row.amount }
     val paid = rows.fold(BigDecimal.ZERO) { sum, row -> sum + row.paid }
     PageHeading("التقارير", "ملخص الكشوف المحفوظة")
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        labels.forEachIndexed { i, label -> FilterChip(selected = i == period, onClick = { period = i }, label = { Text(label) }) }
+    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+        Column(Modifier.padding(9.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+            listOf(listOf(0,1,2),listOf(3,4)).forEach{indices->
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    indices.forEach{i->FilterChip(selected=i==period,onClick={period=i},label={Text(labels[i],style=MaterialTheme.typography.labelMedium)},modifier=Modifier.weight(1f))}
+                }
+            }
+            if(range!=null)Text(range.first.toString()+"  —  "+range.second.toString(),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
     if (period == 4) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -44,22 +51,16 @@ internal fun CashReports(savedIds: List<String>, store: CollectionStore) {
         if (from.isAfter(to)) Text("تاريخ البداية بعد تاريخ النهاية", color = MaterialTheme.colorScheme.error)
     }
     if (reads.any { it.isFailure }) Text("تعذر قراءة بعض الكشوف؛ الإجماليات لا تشملها.", color = MaterialTheme.colorScheme.error)
-    SummaryTiles("قيمة الفواتير" to total.toPlainString(), "إجمالي السداد" to paid.toPlainString(), "المتبقي" to (total-paid).toPlainString(), "عدد الفواتير" to rows.size.toString())
-    FormGroup("طرق السداد") {
+    CashLedgerSummary("ملخص الفترة",total,paid,rows.size)
+    FormGroup("تفصيل السداد حسب الطريقة") {
+        val payments=rows.flatMap { it.payments }
         PaymentMethod.entries.forEach { method ->
-            val value = rows.flatMap { it.payments }.filter { it.method == method }.fold(BigDecimal.ZERO) { sum, p -> sum + p.amount }
-            DetailLine(when(method) { PaymentMethod.CASH -> "نقدي"; PaymentMethod.FAWRY -> "فوري"; PaymentMethod.OTHER -> "أخرى" }, value.toPlainString())
+            val value=payments.filter { it.method==method }.fold(BigDecimal.ZERO){sum,p->sum+p.amount}
+            DetailLine(when(method){PaymentMethod.CASH->"نقدي";PaymentMethod.FAWRY->"فوري";PaymentMethod.OTHER->"أخرى"},cashMoney(value))
+            if(paid.signum()>0)LinearProgressIndicator(progress={value.divide(paid,4,java.math.RoundingMode.HALF_UP).toFloat().coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth().height(4.dp))
         }
     }
-    SectionTitle("الكشوف (${selected.size})")
-    if (selected.isEmpty()) Text("لا توجد كشوف محفوظة خلال الفترة")
-    selected.forEach { sheet ->
-        FormGroup("كشف " + sheet.number.ifBlank { "بدون رقم" }) {
-            DetailLine("التاريخ", sheet.date.toString())
-            DetailLine("المندوب", sheet.agentName)
-            DetailLine("قيمة الفواتير", sheet.total.toPlainString())
-            DetailLine("السداد", sheet.paid.toPlainString())
-            DetailLine("المتبقي", sheet.remaining.toPlainString())
-        }
-    }
+    SectionTitle("الكشوف ("+selected.size+")")
+    if(selected.isEmpty())CashEmptyState("لا توجد كشوف محفوظة خلال الفترة","غيّر الفترة أو احفظ كشفًا جديدًا.")
+    selected.forEach { sheet -> key(sheet.id){CashSavedSheetCard(sheet){onOpen(sheet.id)}} }
 }

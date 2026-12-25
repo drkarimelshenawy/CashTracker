@@ -3,6 +3,7 @@ package com.cashtracker.app
 // Adapted from HatchTracker HatchDesign.kt (f4a12344a3b161493c33f8f06779e51e0c9204ff).
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -23,6 +24,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cashtracker.app.domain.CollectionSheet
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 internal fun cashColors(dark:Boolean)=if(dark)darkColorScheme(
     primary=Color(0xFF2BDBA1),onPrimary=Color(0xFF062A20),primaryContainer=Color(0xFF153E35),onPrimaryContainer=Color(0xFF83F3CA),
@@ -44,7 +48,7 @@ internal fun cashTypography():Typography{
     val t=Typography()
     return t.copy(
         displayLarge=t.displayLarge.copy(fontFamily=FontFamily.SansSerif),displayMedium=t.displayMedium.copy(fontFamily=FontFamily.SansSerif),displaySmall=t.displaySmall.copy(fontFamily=FontFamily.SansSerif),
-        headlineLarge=t.headlineLarge.copy(fontFamily=FontFamily.SansSerif,fontWeight=FontWeight.Bold),headlineMedium=t.headlineMedium.copy(fontFamily=FontFamily.SansSerif,fontSize=26.sp,fontWeight=FontWeight.Bold),headlineSmall=t.headlineSmall.copy(fontFamily=FontFamily.SansSerif,fontWeight=FontWeight.SemiBold),
+        headlineLarge=t.headlineLarge.copy(fontFamily=FontFamily.SansSerif,fontWeight=FontWeight.Bold),headlineMedium=t.headlineMedium.copy(fontFamily=FontFamily.SansSerif,fontSize=22.sp,fontWeight=FontWeight.Bold),headlineSmall=t.headlineSmall.copy(fontFamily=FontFamily.SansSerif,fontWeight=FontWeight.SemiBold),
         titleLarge=t.titleLarge.copy(fontFamily=FontFamily.SansSerif,fontWeight=FontWeight.SemiBold),titleMedium=t.titleMedium.copy(fontFamily=FontFamily.SansSerif,fontWeight=FontWeight.SemiBold),titleSmall=t.titleSmall.copy(fontFamily=FontFamily.SansSerif,fontWeight=FontWeight.Medium),
         bodyLarge=t.bodyLarge.copy(fontFamily=FontFamily.SansSerif),bodyMedium=t.bodyMedium.copy(fontFamily=FontFamily.SansSerif),bodySmall=t.bodySmall.copy(fontFamily=FontFamily.SansSerif),
         labelLarge=t.labelLarge.copy(fontFamily=FontFamily.SansSerif),labelMedium=t.labelMedium.copy(fontFamily=FontFamily.SansSerif),labelSmall=t.labelSmall.copy(fontFamily=FontFamily.SansSerif)
@@ -98,7 +102,7 @@ internal fun cashTypography():Typography{
 }
 @Composable internal fun SettingsRow(label:String,icon:Int,action:()->Unit){
     Surface(onClick=action,color=Color.Transparent,modifier=Modifier.fillMaxWidth()){
-        Row(Modifier.heightIn(min=60.dp).padding(vertical=8.dp,horizontal=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        Row(Modifier.heightIn(min=54.dp).padding(vertical=6.dp,horizontal=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
             CashIconTile(icon)
             Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyLarge)
             Text(if(LocalLayoutDirection.current==LayoutDirection.Rtl)"‹" else "›",style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -109,7 +113,7 @@ internal fun cashTypography():Typography{
 /** Reusable content group, kept flat and readable in both themes. */
 @Composable internal fun FormGroup(title:String,content:@Composable ColumnScope.()->Unit){
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
-        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             SectionTitle(title)
             content()
         }
@@ -145,7 +149,7 @@ internal fun cashTypography():Typography{
             pop()
         }
     }
-    val brandStyle=MaterialTheme.typography.titleLarge.copy(fontSize=22.sp,fontWeight=FontWeight.Bold)
+    val brandStyle=MaterialTheme.typography.titleLarge.copy(fontSize=20.sp,fontWeight=FontWeight.Bold)
     val profileStyle=MaterialTheme.typography.labelLarge.copy(fontWeight=FontWeight.Medium)
     val profile=agent.trim()
     val profileText=profile
@@ -203,5 +207,130 @@ internal fun cashTypography():Typography{
         DatePickerDialog(onDismissRequest={open=false},confirmButton={TextButton(enabled=enabled&&state.selectedDateMillis!=null,onClick={
             state.selectedDateMillis?.let{change(java.time.Instant.ofEpochMilli(it).atOffset(java.time.ZoneOffset.UTC).toLocalDate().toString())};open=false
         }){Text(if(ar)"تأكيد" else "Confirm")}},dismissButton={TextButton(onClick={open=false}){Text(if(ar)"إلغاء" else "Cancel")}}){DatePicker(state=state)}
+    }
+}
+
+
+internal fun cashMoney(value: BigDecimal): String =
+    java.text.NumberFormat.getNumberInstance(java.util.Locale.US).apply {
+        minimumFractionDigits = 0
+        maximumFractionDigits = maxOf(2,value.scale().coerceAtLeast(0))
+    }.format(value) + " ج.م"
+
+/** Real values only. No synthetic amounts or assumed collection progress. */
+@Composable internal fun CashLedgerSummary(title:String,total:BigDecimal,paid:BigDecimal,count:Int,compact:Boolean=false){
+    val remaining=total-paid
+    val small=MaterialTheme.typography.labelMedium
+    if(compact){
+        Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),
+            colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),
+            border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
+            Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                    Text("$count فاتورة",style=small,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth()){
+                    if(maxWidth<290.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f){
+                        Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
+                            DetailLine("الفواتير",cashMoney(total));DetailLine("السداد",cashMoney(paid));DetailLine("المتبقي",cashMoney(remaining))
+                        }
+                    }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        CompactCashMetric("الفواتير",cashMoney(total),Modifier.weight(1f))
+                        CompactCashMetric("السداد",cashMoney(paid),Modifier.weight(1f),MaterialTheme.colorScheme.primary)
+                        CompactCashMetric("المتبقي",cashMoney(remaining),Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }else{
+        val navy=Color(0xFF102D43)
+        val light=Color(0xFFD4E4EC)
+        val emerald=Color(0xFF70E0B6)
+        val fraction=if(total.signum()>0)paid.divide(total,4,RoundingMode.HALF_UP).toFloat().coerceIn(0f,1f) else 0f
+        Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),colors=CardDefaults.cardColors(containerColor=navy,contentColor=Color.White)){
+            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,color=Color.White)
+                    Text("$count فاتورة",style=small,color=light)
+                }
+                Text("إجمالي السداد",style=small,color=light)
+                Text(cashMoney(paid),style=MaterialTheme.typography.headlineMedium.copy(fontSize=30.sp),fontWeight=FontWeight.Bold,color=Color.White)
+                HorizontalDivider(color=Color(0xFF476177))
+                BoxWithConstraints(Modifier.fillMaxWidth()){
+                    if(maxWidth<250.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.4f){
+                        Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                            CompactCashMetric("إجمالي الفواتير",cashMoney(total),Modifier.fillMaxWidth(),Color.White,light)
+                            CompactCashMetric("المتبقي",cashMoney(remaining),Modifier.fillMaxWidth(),Color.White,light)
+                        }
+                    }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                        CompactCashMetric("إجمالي الفواتير",cashMoney(total),Modifier.weight(1f),Color.White,light)
+                        CompactCashMetric("المتبقي",cashMoney(remaining),Modifier.weight(1f),Color.White,light)
+                    }
+                }
+                if(total.signum()>0){
+                    LinearProgressIndicator(progress={fraction},modifier=Modifier.fillMaxWidth().height(6.dp),color=emerald,trackColor=Color(0xFF476177))
+                    Text("نسبة السداد "+(fraction*100).toInt()+"%",style=small,color=light)
+                }
+            }
+        }
+    }
+}
+@Composable internal fun CompactCashMetric(label:String,value:String,modifier:Modifier=Modifier,
+    ink:Color=MaterialTheme.colorScheme.onSurface,muted:Color=MaterialTheme.colorScheme.onSurfaceVariant){
+    Column(modifier,verticalArrangement=Arrangement.spacedBy(3.dp)){
+        Text(label,style=MaterialTheme.typography.labelSmall,color=muted)
+        Text(value,style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.Bold,color=ink)
+    }
+}
+@Composable internal fun CashSavedSheetCard(sheet:CollectionSheet,open:()->Unit){
+    Card(onClick=open,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),
+         colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),
+         border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+                CashIconTile(R.drawable.nav_records)
+                Column(Modifier.weight(1f)){
+                    Text("كشف "+sheet.number.ifBlank{"بدون رقم"},style=MaterialTheme.typography.titleMedium)
+                    Text(sheet.date.toString()+" · "+sheet.agentName,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("‹",style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.primary)
+            }
+            CashDivider()
+            BoxWithConstraints(Modifier.fillMaxWidth()){
+                if(maxWidth<270.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f){
+                    Column { DetailLine("المحصل",cashMoney(sheet.paid));DetailLine("المتبقي",cashMoney(sheet.remaining));DetailLine("الفواتير",sheet.invoices.size.toString()) }
+                }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    CompactCashMetric("المحصل",cashMoney(sheet.paid),Modifier.weight(1f),MaterialTheme.colorScheme.primary)
+                    CompactCashMetric("المتبقي",cashMoney(sheet.remaining),Modifier.weight(1f))
+                    CompactCashMetric("الفواتير",sheet.invoices.size.toString(),Modifier.weight(.65f))
+                }
+            }
+        }
+    }
+}
+@Composable internal fun CashEmptyState(title:String,body:String,icon:Int=R.drawable.nav_records){
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),
+         border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
+        Column(Modifier.fillMaxWidth().padding(vertical=22.dp,horizontal=12.dp),horizontalAlignment=Alignment.CenterHorizontally,
+            verticalArrangement=Arrangement.spacedBy(5.dp)){
+            CashIconTile(icon)
+            Text(title,style=MaterialTheme.typography.titleMedium,textAlign=TextAlign.Center)
+            Text(body,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,textAlign=TextAlign.Center)
+        }
+    }
+}
+@Composable internal fun CashAgentProfileCard(name:String,code:String,edit:()->Unit){
+    Card(onClick=edit,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),
+         colors=CardDefaults.cardColors(containerColor=Color(0xFF102D43),contentColor=Color.White)){
+        Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+            CashIconTile(R.drawable.ht_person)
+            Column(Modifier.weight(1f)){
+                Text("المندوب",style=MaterialTheme.typography.labelSmall,color=Color(0xFFD4E4EC))
+                Text(name.ifBlank{"إعداد بيانات المندوب"},style=MaterialTheme.typography.titleMedium,color=Color.White)
+                if(code.isNotBlank())Text("الكود: "+code,style=MaterialTheme.typography.bodySmall,color=Color(0xFFD4E4EC))
+            }
+            Text("تعديل",style=MaterialTheme.typography.labelLarge,color=Color(0xFF70E0B6))
+        }
     }
 }
