@@ -333,41 +333,139 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             notice="تعذر حفظ الكشف أو فتح اختيار صورة الفاتورة"
         }
     }
+    var backupEncrypt by remember { mutableStateOf(false) }
     var backupPassword by remember { mutableStateOf("") }
     var cloudBusy by remember { mutableStateOf(false) }
     var cloudRestore by remember { mutableStateOf(false) }
+    var pendingRestoreFile by remember { mutableStateOf<File?>(null) }
+    var pendingRestoreCloud by remember { mutableStateOf(false) }
+    var restorePassword by remember { mutableStateOf("") }
+    var restorePasswordError by remember { mutableStateOf("") }
     val activity = context as ComponentActivity
     val driveSession = remember(activity) { GoogleDriveSession(activity) }
+    fun discardPendingRestore() {
+        pendingRestoreFile?.delete()
+        pendingRestoreFile = null
+        restorePassword = ""
+        restorePasswordError = ""
+    }
+    fun restorePrepared(file: File, password: String, fromCloud: Boolean) {
+        cloudBusy = true
+        Thread {
+            val result = runCatching {
+                val zip = File.createTempFile("restore-", ".zip", context.cacheDir)
+                try {
+                    zip.outputStream().use { BackupEnvelope.decode(file,it,password) }
+                    zip.inputStream().use { BackupRestore.restore(context,it) }
+                } finally { zip.delete() }
+            }
+            activity.runOnUiThread {
+                if (activity.isDestroyed) {
+                    file.delete()
+                    return@runOnUiThread
+                }
+                cloudBusy = false
+                if (result.isSuccess) {
+                    file.delete()
+                    discardPendingRestore()
+                    savedIds = store.ids()
+                    customers = customerStore.read()
+                    notice = if (fromCloud) "تمت الاستعادة من Google Drive" else "تمت استعادة النسخة الاحتياطية"
+                    activity.recreate()
+                } else if (result.exceptionOrNull() is javax.crypto.AEADBadTagException && pendingRestoreFile == file) {
+                    // Keep the already downloaded encrypted file for retry, never the decrypted data.
+                    restorePasswordError = "كلمة المرور غير صحيحة أو النسخة تالفة."
+                } else {
+                    file.delete()
+                    discardPendingRestore()
+                    notice = "تعذرت الاستعادة: النسخة غير صالحة أو توجد بيانات مختلفة بالفعل"
+                }
+            }
+        }.start()
+    }
+    fun inspectPrepared(file: File, fromCloud: Boolean) {
+        val format = runCatching { BackupEnvelope.format(file) }.getOrNull()
+        if (format == null) {
+            file.delete()
+            cloudBusy = false
+            notice = "الملف ليس نسخة احتياطية صالحة من CashTracker"
+        } else if (format == BackupEnvelope.Format.ENCRYPTED) {
+            discardPendingRestore()
+            pendingRestoreFile = file
+            pendingRestoreCloud = fromCloud
+            cloudBusy = false
+        } else {
+            restorePrepared(file,"",fromCloud)
+        }
+    }
+    pendingRestoreFile?.let { file ->
+        AlertDialog(
+            onDismissRequest={ if (!cloudBusy) discardPendingRestore() },
+            title={Text("النسخة مشفرة")},
+            text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text("أدخل كلمة مرور هذه النسخة لاستعادتها.")
+                OutlinedTextField(restorePassword,{restorePassword=it;restorePasswordError=""},
+                    label={Text("كلمة المرور")},singleLine=true,enabled=!cloudBusy,
+                    visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    isError=restorePasswordError.isNotEmpty(),modifier=Modifier.fillMaxWidth())
+                if(restorePasswordError.isNotEmpty())Text(restorePasswordError,color=MaterialTheme.colorScheme.error)
+                if(cloudBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
+            }},
+            confirmButton={TextButton(enabled=!cloudBusy&&restorePassword.length>=8,
+                onClick={restorePrepared(file,restorePassword,pendingRestoreCloud)}){Text("استعادة")}},
+            dismissButton={TextButton(enabled=!cloudBusy,onClick={discardPendingRestore()}){Text("إلغاء")}}
+        )
+    }
+    DisposableEffect(Unit) {
+        onDispose { pendingRestoreFile?.delete() }
+    }
+    fun persistForBackup(): Boolean {
+        val saved = runCatching { draftStore.save(draft); if(invoices.isNotEmpty()||sheetId in store.ids())store.save(sheet); Unit }
+        if (saved.isFailure) notice = "تعذر حفظ البيانات"
+        return saved.isSuccess
+    }
     fun runCloud(token: String) {
         val restore = cloudRestore
-        val password = backupPassword
-        if (!restore) {
-            val saved = runCatching { draftStore.save(draft); if(invoices.isNotEmpty()||sheetId in store.ids())store.save(sheet); Unit }
-            if (saved.isFailure) { cloudBusy = false; notice = "تعذر حفظ البيانات"; return }
+        val encrypt = backupEncrypt
+        val password = if (encrypt) backupPassword else ""
+        if (!restore && (!persistForBackup() || (encrypt && password.length<8))) {
+            cloudBusy = false
+            if (encrypt && password.length<8) notice="أدخل كلمة مرور من 8 أحرف على الأقل"
+            return
         }
         Thread {
             val result = runCatching {
-                val encrypted = File.createTempFile("cloud-", ".ctbackup", context.cacheDir)
-                val zip = File.createTempFile("cloud-", ".zip", context.cacheDir)
-                try {
-                    val drive = DriveBackupStore(token)
-                    if (restore) {
-                        drive.downloadLatest(encrypted)
-                        encrypted.inputStream().use { input -> zip.outputStream().use { BackupCrypto.decrypt(input,it,password) } }
-                        zip.inputStream().use { BackupRestore.restore(context,it) }
-                    } else {
+                val drive = DriveBackupStore(token)
+                if (restore) {
+                    val downloaded = File.createTempFile("cloud-restore-", ".backup", context.cacheDir)
+                    try { drive.downloadLatest(downloaded); downloaded }
+                    catch (e: Exception) { downloaded.delete(); throw e }
+                } else {
+                    val payload = File.createTempFile("cloud-", if(encrypt) ".ctbackup" else ".zip", context.cacheDir)
+                    val zip = File.createTempFile("cloud-stage-", ".zip", context.cacheDir)
+                    try {
                         zip.outputStream().use { BackupExport.write(context,it) }
-                        zip.inputStream().use { input -> encrypted.outputStream().use { BackupCrypto.encrypt(input,it,password) } }
-                        drive.upload(encrypted)
-                    }
-                } finally { encrypted.delete(); zip.delete() }
+                        payload.outputStream().use { BackupEnvelope.encode(zip,it,encrypt,password) }
+                        drive.upload(payload)
+                        null
+                    } finally { payload.delete(); zip.delete() }
+                }
             }
             activity.runOnUiThread {
-                cloudBusy = false
+                if (activity.isDestroyed) {
+                    result.getOrNull()?.delete()
+                    return@runOnUiThread
+                }
                 if (result.isSuccess) {
-                    notice = if (restore) "تمت الاستعادة من Google Drive" else "تم رفع النسخة المشفرة إلى Google Drive"
-                    if (restore) activity.recreate()
-                } else notice = "تعذر تنفيذ العملية على Google Drive؛ تحقق من الاتصال وكلمة المرور وتعارض البيانات"
+                    if (restore) inspectPrepared(checkNotNull(result.getOrNull()),true)
+                    else {
+                        cloudBusy = false
+                        notice = if (encrypt) "تم رفع النسخة المشفرة إلى Google Drive" else "تم رفع النسخة الاحتياطية إلى Google Drive"
+                    }
+                } else {
+                    cloudBusy = false
+                    notice = "تعذر تنفيذ العملية على Google Drive؛ تحقق من الاتصال ووجود نسخة احتياطية"
+                }
             }
         }.start()
     }
@@ -384,33 +482,53 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }, { cloudBusy = false; notice = "تعذر الاتصال بحساب Google" })
     }
     val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        if(uri != null) runCatching {
-            draftStore.save(draft)
-            if(invoices.isNotEmpty()||sheetId in store.ids())store.save(sheet)
-            val temp = File.createTempFile("backup-", ".zip",context.cacheDir)
-            try {
-                temp.outputStream().use { BackupExport.write(context,it) }
-                requireNotNull(context.contentResolver.openOutputStream(uri,"wt")).use { out ->
-                    temp.inputStream().use { BackupCrypto.encrypt(it,out,backupPassword) }
-                }
-            } finally { temp.delete() }
-        }.onSuccess { notice = "تم تصدير النسخة الاحتياطية" }.onFailure { notice = "تعذر تصدير النسخة الاحتياطية" }
+        if(uri != null) {
+            val encrypt = backupEncrypt
+            val password = if(encrypt) backupPassword else ""
+            if (persistForBackup() && (!encrypt || password.length>=8)) {
+                cloudBusy=true
+                Thread {
+                    val result=runCatching {
+                        val temp = File.createTempFile("backup-", ".zip",context.cacheDir)
+                        try {
+                            temp.outputStream().use { BackupExport.write(context,it) }
+                            requireNotNull(context.contentResolver.openOutputStream(uri,"wt")).use { out ->
+                                BackupEnvelope.encode(temp,out,encrypt,password)
+                            }
+                        } finally { temp.delete() }
+                    }
+                    activity.runOnUiThread {
+                        if(activity.isDestroyed) return@runOnUiThread
+                        cloudBusy=false
+                        notice=if(result.isSuccess) "تم تصدير النسخة الاحتياطية" else "تعذر تصدير النسخة الاحتياطية"
+                    }
+                }.start()
+            }
+        }
     }
     val restoreBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if(uri != null) runCatching {
-            val temp = File.createTempFile("restore-", ".zip",context.cacheDir)
-            try {
-                requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
-                    temp.outputStream().use { BackupCrypto.decrypt(input,it,backupPassword) }
+        if(uri != null) {
+            cloudBusy=true
+            Thread {
+                val result=runCatching {
+                    val temp=File.createTempFile("restore-source-", ".backup",context.cacheDir)
+                    try {
+                        requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                            temp.outputStream().use { BackupEnvelope.copyBounded(input,it) }
+                        }
+                        temp
+                    } catch (e: Exception) { temp.delete(); throw e }
                 }
-                temp.inputStream().use { BackupRestore.restore(context,it) }
-            } finally { temp.delete() }
-        }.onSuccess { count ->
-            savedIds = store.ids()
-            customers = customerStore.read()
-            notice = "تمت استعادة " + count + " ملف. أعد فتح التطبيق لاستعادة المسودة."
-            (context as? android.app.Activity)?.recreate()
-        }.onFailure { notice = "تعذرت الاستعادة: الملف غير صالح أو توجد بيانات مختلفة بالفعل" }
+                activity.runOnUiThread {
+                    if(activity.isDestroyed) {
+                        result.getOrNull()?.delete()
+                        return@runOnUiThread
+                    }
+                    if(result.isSuccess) inspectPrepared(result.getOrThrow(),false)
+                    else { cloudBusy=false;notice="تعذر قراءة النسخة الاحتياطية" }
+                }
+            }.start()
+        }
     }
     var includeReceipts by remember(sheetId) { mutableStateOf(false) }
     var exportSheet by remember { mutableStateOf<CollectionSheet?>(null) }
@@ -902,17 +1020,24 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }
         if(section == 2) {
             PageHeading("النسخ الاحتياطي","حماية واستعادة بيانات التحصيل")
-            FormGroup("كلمة مرور النسخة"){
-                OutlinedTextField(backupPassword,{backupPassword=it},label={Text("كلمة المرور (8 أحرف على الأقل)")},visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth())
-                Text("احتفظ بكلمة المرور؛ لا يمكن استعادة النسخة المشفرة بدونها.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            FormGroup("حماية النسخ الاحتياطية"){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Text("تشفير بكلمة مرور (اختياري)",modifier=Modifier.weight(1f))
+                    Switch(checked=backupEncrypt,enabled=!cloudBusy,onCheckedChange={ backupEncrypt=it;if(!it)backupPassword="" })
+                }
+                if(backupEncrypt){
+                    OutlinedTextField(backupPassword,{backupPassword=it},label={Text("كلمة المرور (8 أحرف على الأقل)")},visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),singleLine=true,enabled=!cloudBusy,modifier=Modifier.fillMaxWidth())
+                    Text("احتفظ بكلمة المرور؛ لا يمكن استعادة النسخة المشفرة بدونها.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }else Text("النسخ الجديدة غير مشفرة بكلمة مرور. احتفظ بها في مكان خاص ولا تشاركها؛ يمكن قراءة بياناتها بدون كلمة مرور.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("النسخ القديمة المشفرة ستطلب كلمة مرورها تلقائيًا عند الاستعادة.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             FormGroup("النسخ المحلي"){
-                OutlinedButton(enabled=backupPassword.length>=8&&!cloudBusy,onClick={backup.launch("CashTracker-backup-"+LocalDate.now()+".ctbackup")},modifier=Modifier.fillMaxWidth()){Text("تصدير نسخة احتياطية")}
-                OutlinedButton(enabled=backupPassword.length>=8&&!cloudBusy,onClick={restoreBackup.launch(arrayOf("*/*"))},modifier=Modifier.fillMaxWidth()){Text("استعادة نسخة احتياطية")}
+                OutlinedButton(enabled=(!backupEncrypt||backupPassword.length>=8)&&!cloudBusy,onClick={backup.launch("CashTracker-backup-"+LocalDate.now()+(if(backupEncrypt) ".ctbackup" else ".zip"))},modifier=Modifier.fillMaxWidth()){Text("تصدير نسخة احتياطية")}
+                OutlinedButton(enabled=!cloudBusy,onClick={restoreBackup.launch(arrayOf("*/*"))},modifier=Modifier.fillMaxWidth()){Text("استعادة نسخة احتياطية")}
             }
             FormGroup("Google Drive"){
-                Button(enabled=!cloudBusy&&backupPassword.length>=8,onClick={startCloud(false)},modifier=Modifier.fillMaxWidth()){Text("رفع نسخة مشفرة")}
-                OutlinedButton(enabled=!cloudBusy&&backupPassword.length>=8,onClick={startCloud(true)},modifier=Modifier.fillMaxWidth()){Text("استعادة أحدث نسخة")}
+                Button(enabled=!cloudBusy&&(!backupEncrypt||backupPassword.length>=8),onClick={startCloud(false)},modifier=Modifier.fillMaxWidth()){Text(if(backupEncrypt) "رفع نسخة مشفرة" else "رفع نسخة احتياطية")}
+                OutlinedButton(enabled=!cloudBusy,onClick={startCloud(true)},modifier=Modifier.fillMaxWidth()){Text("استعادة أحدث نسخة")}
                 if(cloudBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         }
@@ -1087,7 +1212,7 @@ private fun CashAboutScreen() {
             Text("بيانات العمل",style=MaterialTheme.typography.titleSmall)
             Text("يحفظ التطبيق بيانات المندوب والعملاء والفواتير والمدفوعات والمرفقات في مساحة التطبيق على الجهاز. يمكنك العمل دون ربط Google Drive.")
             Text("النسخ الاحتياطي والاستعادة",style=MaterialTheme.typography.titleSmall)
-            Text("يمكنك إنشاء نسخة احتياطية مشفرة بكلمة مرور تختارها، وحفظها على جهازك أو رفعها إلى Google Drive بموافقتك. احتفظ بكلمة المرور؛ تحتاج إليها للاستعادة.")
+            Text("يمكنك حفظ نسخة احتياطية محليًا أو رفعها إلى Google Drive بموافقتك. التشفير بكلمة مرور اختياري. احتفظ بالنسخ غير المشفرة في مكان خاص، وبكلمة مرور النسخة المشفرة لاستعادتها.")
             Text("ملفات PDF والمشاركة",style=MaterialTheme.typography.titleSmall)
             Text("راجع بيانات الكشف والإيصالات قبل تصديرها أو طباعتها أو مشاركتها. احتفظ بالملفات في مكان خاص، لأن الملفات المصدرة ليست بالضرورة مشفرة.")
             Text("الدعم",style=MaterialTheme.typography.titleSmall)

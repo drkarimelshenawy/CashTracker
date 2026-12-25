@@ -47,11 +47,13 @@ class DriveBackupStore(private val token: String) {
         return json(c).getString("id")
     }
     fun upload(file: File): String {
+        val type = BackupEnvelope.format(file)
+        require(file.length() <= BackupEnvelope.MAX_BYTES)
         val parent = folder()
         val boundary = "ct-" + java.util.UUID.randomUUID()
-        val meta = JSONObject().put("name","CashTracker-" + java.time.Instant.now().toString().replace(':','-') + ".ctbackup")
+        val meta = JSONObject().put("name","CashTracker-" + java.time.Instant.now().toString().replace(':','-') + type.extension)
             .put("parents",org.json.JSONArray().put(parent))
-            .put("appProperties",JSONObject().put("ctKind","encryptedBackupV1"))
+            .put("appProperties",JSONObject().put("ctKind",type.driveKind))
         val c = request("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id","POST")
         c.doOutput = true
         c.setChunkedStreamingMode(32768)
@@ -66,7 +68,7 @@ class DriveBackupStore(private val token: String) {
     fun downloadLatest(destination: File) {
         val parent = folder()
         require(parent.matches(Regex("[A-Za-z0-9_-]+")))
-        val files = list("trashed = false and '$parent' in parents and appProperties has { key='ctKind' and value='encryptedBackupV1' }")
+        val files = list("trashed = false and '$parent' in parents and (appProperties has { key='ctKind' and value='encryptedBackupV1' } or appProperties has { key='ctKind' and value='plainBackupV1' })")
         val latest = files.maxByOrNull { it.optString("createdTime") } ?: error("No CashTracker backups")
         val id = latest.getString("id")
         require(id.matches(Regex("[A-Za-z0-9_-]+")))
