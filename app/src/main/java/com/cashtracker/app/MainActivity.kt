@@ -28,6 +28,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -70,8 +72,17 @@ private fun CollectionEditor(toggleAppearance:()->Unit) {
     var date by remember { mutableStateOf(initial?.sheet?.date ?: LocalDate.now()) }
     var savedIds by remember { mutableStateOf(store.ids()) }
     var notice by remember { mutableStateOf(if(restored.isFailure) "تعذر استعادة المسودة؛ لن يتم استبدالها تلقائياً" else "") }
-    var agent by remember { mutableStateOf(initial?.sheet?.agentName ?: "") }
-    var code by remember { mutableStateOf(initial?.sheet?.agentCode ?: "") }
+    // Representative profile is not the header of a historical collection.
+    val agentPrefs = remember(context) { context.getSharedPreferences("cashtracker_agent_profile", android.content.Context.MODE_PRIVATE) }
+    var defaultAgent by remember { mutableStateOf(agentPrefs.getString("name", null) ?: initial?.sheet?.agentName.orEmpty()) }
+    var defaultCode by remember { mutableStateOf(agentPrefs.getString("code", null) ?: initial?.sheet?.agentCode.orEmpty()) }
+    LaunchedEffect(Unit) {
+        if (!agentPrefs.contains("name") && defaultAgent.isNotBlank() && defaultCode.isNotBlank()) {
+            agentPrefs.edit().putString("name",defaultAgent).putString("code",defaultCode).apply()
+        }
+    }
+    var agent by remember { mutableStateOf(initial?.sheet?.agentName?.takeIf { it.isNotBlank() } ?: defaultAgent) }
+    var code by remember { mutableStateOf(initial?.sheet?.agentCode?.takeIf { it.isNotBlank() } ?: defaultCode) }
     var customer by remember { mutableStateOf(initial?.customer ?: "") }
     var number by remember { mutableStateOf(initial?.invoice ?: "") }
     var amount by remember { mutableStateOf(initial?.amount ?: "") }
@@ -305,7 +316,7 @@ private fun CollectionEditor(toggleAppearance:()->Unit) {
         }
         exportSheet = null
     }
-    var section by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(3) }
+    var section by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(if(defaultAgent.isBlank() || defaultCode.isBlank()) 8 else 3) }
     var historyCustomer by remember { mutableStateOf<Customer?>(null) }
     BackHandler(enabled=section!=3 || cloudBusy) {
         if(!cloudBusy) { if(section==4&&historyCustomer!=null){historyCustomer=null;section=4}else section=if(section in listOf(2,6,8))5 else 3 }
@@ -387,21 +398,29 @@ private fun CollectionEditor(toggleAppearance:()->Unit) {
             }
         }
         if(section == 8){
-            PageHeading("بيانات المندوب","بيانات الكشف الجاري")
-            FormGroup("الاسم والكود"){
-                OutlinedTextField(agent,{agent=it},label={Text("اسم المندوب")},modifier=Modifier.fillMaxWidth())
-                OutlinedTextField(code,{code=it},label={Text("كود المندوب")},modifier=Modifier.fillMaxWidth())
+            var profileName by remember { mutableStateOf(defaultAgent) }
+            var profileCode by remember { mutableStateOf(defaultCode) }
+            PageHeading("بيانات المندوب","تُستخدم تلقائيًا عند فتح كشف جديد")
+            FormGroup("الملف التعريفي"){
+                OutlinedTextField(profileName,{profileName=it},label={Text("اسم المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true)
+                OutlinedTextField(profileCode,{profileCode=it},label={Text("كود المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true)
+                Text("لن يؤدي تغيير المندوب الافتراضي إلى تعديل أي كشف محفوظ.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(onClick={runCatching{draftStore.save(draft)}.onSuccess{section=5}.onFailure{notice="تعذر الحفظ"}},modifier=Modifier.fillMaxWidth()){Text("حفظ")}
+            Button(enabled=profileName.isNotBlank()&&profileCode.isNotBlank(),onClick={
+                runCatching {
+                    val name=profileName.trim()
+                    val value=profileCode.trim()
+                    require(agentPrefs.edit().putString("name",name).putString("code",value).commit())
+                    defaultAgent=name;defaultCode=value
+                    if(invoices.isEmpty()&&sheetNumber.isBlank()&&customer.isBlank()&&number.isBlank()&&amount.isBlank()&&paid.isBlank()&&notes.isBlank()&&reference.isBlank()){
+                        agent=name;code=value
+                    }
+                }.onSuccess { notice="تم حفظ بيانات المندوب الافتراضي";section=5 }
+                 .onFailure { notice="تعذر حفظ بيانات المندوب" }
+            },modifier=Modifier.fillMaxWidth()){Text("حفظ بيانات المندوب")}
         }
         if(section == 6) {
-            Image(painterResource(R.drawable.ct_mark),"CashTracker",Modifier.size(80.dp))
-            PageHeading("CashTracker","إدارة التحصيل والمبيعات")
-            FormGroup("معلومات التطبيق"){
-                DetailLine("الإصدار",context.packageManager.getPackageInfo(context.packageName,0).versionName?:"")
-                Text("تطبيق مستقل لإدارة كشوف التحصيل والفواتير والإيصالات.")
-            }
-            TextButton(onClick={section=5}){Text("رجوع")}
+            CashAboutScreen()
         }
         if(section == 7){
             CashReports(savedIds,store)
@@ -532,7 +551,7 @@ private fun CollectionEditor(toggleAppearance:()->Unit) {
         OutlinedButton(onClick = {
             if(customer.isNotBlank()||number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank()){notice="أكمل الفاتورة الحالية أولاً";return@OutlinedButton}
             runCatching { if(invoices.isNotEmpty()||sheetNumber.isNotBlank())store.save(sheet) }.onSuccess {
-                savedIds = store.ids(); sheetId = UUID.randomUUID().toString(); sheetNumber = ""; date = LocalDate.now()
+                savedIds = store.ids(); sheetId = UUID.randomUUID().toString(); sheetNumber = ""; date = LocalDate.now(); agent = defaultAgent; code = defaultCode
                 invoices.clear(); customer = ""; number = ""; amount = ""; paid = ""; reference = ""; notes = ""
                 notice = "تم حفظ الكشف السابق وفتح كشف جديد"; section = 0
             }.onFailure { notice = "تعذر حفظ الكشف السابق" }
@@ -667,4 +686,51 @@ private fun SmartCashCustomerField(
             }
         }
     }
+}
+
+
+/** CashTracker-specific version of the shared HatchTracker About screen. */
+@Composable
+private fun CashAboutScreen() {
+    val context = LocalContext.current
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.25f
+    val version = remember(context) {
+        runCatching { context.packageManager.getPackageInfo(context.packageName,0).versionName.orEmpty() }.getOrDefault("")
+    }
+    var privacy by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+        Image(painterResource(R.drawable.ct_mark),"CashTracker",Modifier.size(104.dp),contentScale=ContentScale.Fit)
+        Text("CashTracker",style=MaterialTheme.typography.headlineMedium,fontWeight=androidx.compose.ui.text.font.FontWeight.Bold)
+        Text("إدارة التحصيل وكشوف التوريد",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    FormGroup("معلومات التطبيق") {
+        DetailLine("الإصدار",version.ifBlank { "—" })
+        Text("مساعد المندوب لتسجيل العملاء والفواتير والمدفوعات، ومتابعة الأرصدة وتجهيز كشوف توريد النقدية للطباعة.")
+    }
+    FormGroup("الخصوصية والدعم") {
+        SettingsRow("سياسة الخصوصية",R.drawable.ht_info){privacy=true}
+        CashDivider()
+        DetailLine("الدعم الفني","AppCore.web@gmail.com")
+    }
+    FormGroup("التطوير") {
+        Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
+            Text("Developed by K.A",style=MaterialTheme.typography.titleMedium)
+            Image(painterResource(if(dark) R.drawable.ka_dark else R.drawable.ka_light),"K.A",Modifier.fillMaxWidth().height(112.dp),contentScale=ContentScale.Fit)
+        }
+    }
+    if(privacy) AlertDialog(
+        onDismissRequest={privacy=false},
+        title={Text("سياسة الخصوصية")},
+        text={Column(Modifier.heightIn(max=440.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Text("بيانات العمل",style=MaterialTheme.typography.titleSmall)
+            Text("يحفظ التطبيق بيانات المندوب والعملاء والفواتير والمدفوعات والمرفقات في مساحة التطبيق على الجهاز. يمكنك العمل دون ربط Google Drive.")
+            Text("النسخ الاحتياطي والاستعادة",style=MaterialTheme.typography.titleSmall)
+            Text("يمكنك إنشاء نسخة احتياطية مشفرة بكلمة مرور تختارها، وحفظها على جهازك أو رفعها إلى Google Drive بموافقتك. احتفظ بكلمة المرور؛ تحتاج إليها للاستعادة.")
+            Text("ملفات PDF والمشاركة",style=MaterialTheme.typography.titleSmall)
+            Text("راجع بيانات الكشف والإيصالات قبل تصديرها أو طباعتها أو مشاركتها. احتفظ بالملفات في مكان خاص، لأن الملفات المصدرة ليست بالضرورة مشفرة.")
+            Text("الدعم",style=MaterialTheme.typography.titleSmall)
+            Text("للاستفسار عن التطبيق أو الخصوصية: AppCore.web@gmail.com")
+        }},
+        confirmButton={TextButton(onClick={privacy=false}){Text("إغلاق")}}
+    )
 }
