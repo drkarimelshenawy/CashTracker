@@ -221,9 +221,25 @@ private fun CollectionEditor() {
         }
         exportSheet = null
     }
-    Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("CashTracker", style = MaterialTheme.typography.headlineMedium)
-        Text("كشف تحصيل جديد")
+    var section by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize().systemBarsPadding()) {
+        Text("CashTracker", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(16.dp))
+        TabRow(selectedTabIndex = section) {
+            listOf("التحصيل","الكشوف","النسخ الاحتياطي").forEachIndexed { index,label ->
+                Tab(selected = section == index,onClick = { section = index },text = { Text(label) })
+            }
+        }
+        key(section) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if(section == 0) {
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+            Column(Modifier.padding(16.dp)) {
+                Text("إجمالي التحصيل",style = MaterialTheme.typography.labelLarge)
+                Text(sheet.paid.toPlainString() + " ج.م",style = MaterialTheme.typography.headlineMedium)
+                Text("الفواتير: " + invoices.size + "  |  المتبقي: " + sheet.remaining.toPlainString())
+            }
+        }
+        Text("بيانات كشف التحصيل",style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(agent, { agent = it }, label = { Text("اسم المندوب") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(code, { code = it }, label = { Text("كود المندوب") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(sheetNumber, { sheetNumber = it }, label = { Text("رقم الكشف") }, modifier = Modifier.fillMaxWidth())
@@ -328,27 +344,37 @@ private fun CollectionEditor() {
                 CollectionPrint.start(context,sheet,attachments)
             }.onFailure { notice = "تعذر تجهيز الكشف للطباعة" }
         }, enabled = invoices.isNotEmpty() && agent.isNotBlank() && code.isNotBlank()) { Text("طباعة الكشف مباشرة") }
-        Text(notice)
+        }
+        if(section == 1) {
+        Text("الكشوف المحفوظة",style = MaterialTheme.typography.titleLarge)
         OutlinedButton(onClick = {
             runCatching { store.save(sheet) }.onSuccess {
                 savedIds = store.ids(); sheetId = UUID.randomUUID().toString(); sheetNumber = ""; date = LocalDate.now()
                 invoices.clear(); customer = ""; number = ""; amount = ""; paid = ""; reference = ""
-                notice = "تم حفظ الكشف السابق وفتح كشف جديد"
+                notice = "تم حفظ الكشف السابق وفتح كشف جديد"; section = 0
             }.onFailure { notice = "تعذر حفظ الكشف السابق" }
         }) { Text("حفظ وفتح كشف جديد") }
+        }
+        if(section == 2) {
+        Text("النسخ الاحتياطي والاستعادة",style = MaterialTheme.typography.titleLarge)
         OutlinedButton(onClick = { backup.launch("CashTracker-backup-" + LocalDate.now() + ".zip") }) { Text("تصدير نسخة احتياطية") }
         OutlinedButton(onClick = { restoreBackup.launch(arrayOf("application/zip","application/octet-stream")) }) { Text("استعادة نسخة احتياطية") }
         Text("النسخة غير مشفرة؛ احفظها في مكان خاص")
-        Text("الكشوف المحفوظة")
+        }
+        if(section == 1) {
         savedIds.forEach { id ->
             TextButton(onClick = {
                 runCatching { store.save(sheet); store.read(id) }.onSuccess { old ->
                     sheetId = old.id; sheetNumber = old.number; date = old.date
                     agent = old.agentName; code = old.agentCode
-                    invoices.clear(); invoices.addAll(old.invoices); customer = ""; number = ""; amount = ""; paid = ""; reference = ""; notice = "تم فتح الكشف"
+                    invoices.clear(); invoices.addAll(old.invoices); customer = ""; number = ""; amount = ""; paid = ""; reference = ""; notice = "تم فتح الكشف"; section = 0
                 }.onFailure { notice = "تعذر قراءة الكشف" }
             }) { Text(runCatching { store.read(id).let { it.date.toString() + " — " + it.number + " — " + it.agentName } }.getOrDefault(id)) }
         }
         Text("احفظ التعديلات قبل فتح كشف آخر")
+        }
+        if(notice.isNotBlank()) Text(notice)
+        }
+        }
     }
 }
