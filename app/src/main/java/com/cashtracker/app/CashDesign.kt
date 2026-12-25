@@ -3,6 +3,10 @@ package com.cashtracker.app
 // Adapted from HatchTracker HatchDesign.kt (f4a12344a3b161493c33f8f06779e51e0c9204ff).
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -389,4 +393,18 @@ internal fun cashMoney(value: BigDecimal): String =
             Text("تعديل",style=MaterialTheme.typography.labelLarge,color=Color(0xFF70E0B6))
         }
     }
+}
+
+/** Explicit text-field traversal, independent of RTL layout and clickable controls. */
+internal fun cashKeyboardActions(action:()->Unit)=KeyboardActions(onNext={action()},onDone={action()})
+internal fun Modifier.cashEnter(action:()->Unit)=onPreviewKeyEvent{event->
+    if(!event.isShiftPressed&&(event.key==Key.Enter||event.key==Key.NumPadEnter)){
+        if(event.type==KeyEventType.KeyDown)action()
+        true
+    }else false
+}
+@Composable internal fun cashFinishInput():()->Unit{
+    val focus=LocalFocusManager.current
+    val keyboard=LocalSoftwareKeyboardController.current
+    return {focus.clearFocus();keyboard?.hide()}
 }
