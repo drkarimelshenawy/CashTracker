@@ -1,1 +1,7 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#FFFFFFFF" android:pathData="M3,5h3v6h5V5h3v14h-3v-5H6v5H3z M15,5h7v3h-2v11h-3V8h-2z"/></vector>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- CashTracker monogram; white alpha mask for Android status and notification icons. -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M11,5H8C4.7,5 2.5,7.8 2.5,12S4.7,19 8,19H11V15.8H8C6.6,15.8 5.7,14.3 5.7,12S6.6,8.2 8,8.2H11Z M13,5H22V8.2H19.1V19H15.9V8.2H13Z"/>
+</vector>
