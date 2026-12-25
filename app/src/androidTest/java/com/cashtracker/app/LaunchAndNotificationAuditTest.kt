@@ -59,9 +59,11 @@ class LaunchAndNotificationAuditTest {
     }
 
     private fun awaitText(text:String){
-        compose.waitUntil(timeoutMillis=20000){
-            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
-        }
+        try {
+            compose.waitUntil(timeoutMillis=20000){
+                compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+            }
+        }catch(e:Exception){throw AssertionError("Expected UI text: $text",e)}
     }
     private fun capture(name:String){
         val screenshot=checkNotNull(instrumentation.uiAutomation.takeScreenshot())
@@ -90,7 +92,9 @@ class LaunchAndNotificationAuditTest {
             awaitText("بيانات المندوب")
             capture("representative")
             compose.onNodeWithTag("welcome-agent-name").performTextInput("مندوب الاختبار")
-            compose.onNodeWithTag("welcome-agent-code").performTextInput("A٦٣٨")
+            compose.onNodeWithTag("welcome-agent-name").performImeAction()
+            compose.onNodeWithTag("welcome-agent-code").assertIsFocused().performTextInput("A٦٣٨")
+            compose.onNodeWithTag("welcome-agent-code").performImeAction()
             compose.onNodeWithText("ابدأ استخدام CashTracker").performScrollTo().performClick()
             awaitText("مرحبًا، مندوب الاختبار")
             assertEquals("638",c.getSharedPreferences("cashtracker_agent_profile",Context.MODE_PRIVATE).getString("code",null))
@@ -98,10 +102,17 @@ class LaunchAndNotificationAuditTest {
             compose.onNodeWithText("إضافة تحصيل").performClick()
             awaitText("إضافة فاتورة وتحصيل")
             compose.onNodeWithTag("collect-customer").performScrollTo().performTextInput(existingCustomer.name)
-            compose.onNodeWithTag("collect-invoice").performScrollTo().performTextInput("A١٢٣")
-            compose.onNodeWithTag("collect-amount").performScrollTo().performTextInput("100")
-            compose.onNodeWithTag("collect-paid").performScrollTo().performTextInput("50")
+            compose.onNodeWithTag("collect-customer").performImeAction()
+            compose.onNodeWithTag("collect-invoice").assertIsFocused().performTextInput("A١٢٣")
+            compose.onNodeWithTag("collect-invoice").performImeAction()
+            compose.onNodeWithTag("collect-amount").assertIsFocused().performTextInput("100")
+            compose.onNodeWithTag("collect-amount").performImeAction()
+            compose.onNodeWithTag("collect-paid").assertIsFocused().performTextInput("50")
+            compose.onNodeWithTag("collect-paid").performImeAction()
             awaitText("باقي 50")
+            compose.onNodeWithText("حالة السداد").performScrollTo()
+            assertTrue(compose.onNodeWithText("حالة السداد").fetchSemanticsNode().boundsInRoot.top < compose.onNodeWithText("طريقة السداد").fetchSemanticsNode().boundsInRoot.top)
+            capture("payment-status")
             compose.onNodeWithText("إضافة للسجل").performScrollTo().performClick()
             awaitText("الفواتير المسجلة (1)")
             compose.onNodeWithText("حفظ وإنهاء").performClick()
