@@ -183,6 +183,16 @@ private fun CollectionEditor() {
             exportSheet = sheet
             export.launch("CashTracker-" + sheet.date + ".pdf")
         }, enabled = invoices.isNotEmpty() && agent.isNotBlank() && code.isNotBlank()) { Text("تصدير كشف A4") }
+        OutlinedButton(onClick = {
+            runCatching {
+                val attachments = if (includeReceipts) sheet.invoices.flatMap { invoice ->
+                    invoice.payments.flatMap { payment ->
+                        receiptStore.list(payment.id).map { file -> (invoice.customer.name + " — " + invoice.number + " — " + payment.reference) to file }
+                    }
+                } else emptyList()
+                CollectionPrint.start(context,sheet,attachments)
+            }.onFailure { notice = "تعذر تجهيز الكشف للطباعة" }
+        }, enabled = invoices.isNotEmpty() && agent.isNotBlank() && code.isNotBlank()) { Text("طباعة الكشف مباشرة") }
         Text(notice)
         OutlinedButton(onClick = {
             runCatching { store.save(sheet) }.onSuccess {
