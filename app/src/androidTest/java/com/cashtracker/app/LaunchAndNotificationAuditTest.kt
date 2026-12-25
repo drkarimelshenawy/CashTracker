@@ -67,8 +67,16 @@ class LaunchAndNotificationAuditTest {
     }
     private fun capture(name:String){
         val screenshot=checkNotNull(instrumentation.uiAutomation.takeScreenshot())
-        try{File(c.filesDir,"audit-$name.png").outputStream().use{assertTrue(screenshot.compress(Bitmap.CompressFormat.PNG,100,it))}}
-        finally{screenshot.recycle()}
+        try{
+            // connectedDebugAndroidTest uninstalls the app before the host can extract private files.
+            // Write screenshot bytes through the test-only shell pipe; survives uninstall.
+            if(Build.VERSION.SDK_INT>=31){
+                require(name.matches(Regex("[a-z-]+")))
+                val pipe=instrumentation.uiAutomation.executeShellCommandRw("cat > /data/local/tmp/cash-audit-$name.png")
+                ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use{assertTrue(screenshot.compress(Bitmap.CompressFormat.PNG,100,it))}
+                ParcelFileDescriptor.AutoCloseInputStream(pipe[0]).use{it.readBytes()}
+            }else File(c.filesDir,"audit-$name.png").outputStream().use{assertTrue(screenshot.compress(Bitmap.CompressFormat.PNG,100,it))}
+        }finally{screenshot.recycle()}
     }
     private fun awaitSystem(title:String){
         compose.waitUntil(timeoutMillis=15000){
