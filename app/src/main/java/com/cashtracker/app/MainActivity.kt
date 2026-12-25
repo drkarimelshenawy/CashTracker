@@ -867,6 +867,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     val showAddFab=!cloudBusy&&!keyboardVisible&&section in listOf(0,1,3,4,5,7)&&historyCustomer==null
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         CompactCashHeader((if(section==0)agent else defaultAgent).ifBlank { googleAccount?.let{it.name.ifBlank{it.email}} ?: "الحساب" }, toggleAppearance, {if(!cloudBusy)section=11})
+        if(section==3)CashBulletinBanner(foreground)
         if(subpage!=null&&CashNavigationPolicy.isSubpage(section,historyCustomer!=null))CashSubpageHeader(subpage.first,subpage.second,::goBack,!cloudBusy)
         if(cloudBusy&&drivePdfRequest!=null){
             LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -890,7 +891,6 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 }
                 Text(LocalDate.now().toString(),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            CashBulletinBanner(foreground)
             CashLedgerSummary("كشف التوريد الحالي"+sheetNumber.takeIf{it.isNotBlank()}?.let{" · "+it}.orEmpty(),sheet.total,sheet.paid,invoices.size)
             CashHomeActions(onAdd={openCollectionEntry()},onPrint={showPrintPicker=true})
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
