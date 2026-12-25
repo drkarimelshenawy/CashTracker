@@ -6,6 +6,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.Image
@@ -409,6 +411,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             .onFailure { notice=if(it is DuplicateCollectionNumberException) "رقم الكشف موجود بالفعل؛ افتح الكشف الموجود" else "تعذر الحفظ؛ راجع رقم الكشف واسم وكود المندوب والبيانات" }
     }
     var editorStartsWithRecords by remember { mutableStateOf(false) }
+    var recordsOnly by remember(sheetId,editorStartsWithRecords){mutableStateOf(editorStartsWithRecords)}
     var numberPicker by remember { mutableStateOf(false) }
     var numberChoice by remember { mutableStateOf("") }
     fun persistCurrentForSwitch(){
@@ -428,7 +431,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             if(missingHeader||code.isBlank())code=previous.agentCode
             if(missingHeader)date=previous.date
             // Retain legitimate draft edits and any unfinished invoice on the same sheet.
-            historyCustomer=null;notice="";editorStartsWithRecords=true;section=0;numberPicker=false
+            historyCustomer=null;notice="";editorStartsWithRecords=true;recordsOnly=true;section=0;numberPicker=false
             return
         }
         if(hasPendingInvoice()){notice="أكمل الفاتورة الحالية قبل فتح كشف آخر";return}
@@ -440,7 +443,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             agent=old.agentName;code=old.agentCode
             invoices.clear();invoices.addAll(old.invoices)
             customer="";number="";amount="";paid="";reference="";notes="";error="";method=PaymentMethod.CASH
-            historyCustomer=null;notice="";editorStartsWithRecords=true;section=0;numberPicker=false
+            historyCustomer=null;notice="";editorStartsWithRecords=true;recordsOnly=true;section=0;numberPicker=false
         }.onFailure { notice="تعذر حفظ الكشف الحالي؛ راجع رقمه قبل الانتقال" }
     }
     fun startNewSheet(requested:String?=null) {
@@ -456,7 +459,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             savedIds=store.ids();sheetId=UUID.randomUUID().toString();sheetNumber=chosen;date=LocalDate.now()
             agent=defaultAgent;code=defaultCode;invoices.clear()
             customer="";number="";amount="";paid="";reference="";notes="";error="";method=PaymentMethod.CASH
-            notice="";editorStartsWithRecords=false;section=0;numberPicker=false
+            notice="";editorStartsWithRecords=false;recordsOnly=false;section=0;numberPicker=false
         }.onFailure{notice=if(it is DuplicateCollectionNumberException)"رقم الكشف موجود؛ اختر الكشف من القائمة" else "تعذر حفظ الكشف السابق أو اقتراح رقم جديد"}
     }
     fun chooseNewNumber(chosen:String){
@@ -524,10 +527,15 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     BackHandler(enabled=section!=3 || cloudBusy) {
         if(!cloudBusy) { if(section==4&&historyCustomer!=null){historyCustomer=null;section=4}else section=if(section in listOf(2,6,8,9,10))5 else 3 }
     }
+    val keyboardVisible=WindowInsets.ime.getBottom(LocalDensity.current)>0
+    val showAddFab=!cloudBusy&&!keyboardVisible&&section in listOf(0,1,3,4,5,7)&&historyCustomer==null
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         CompactCashHeader(if(section==0)agent else defaultAgent, toggleAppearance)
+        Box(Modifier.weight(1f).fillMaxWidth()){
         key(section) {
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).wrapContentWidth(Alignment.CenterHorizontally).widthIn(max=760.dp).fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val contentScroll=rememberScrollState()
+        val contentScope=rememberCoroutineScope()
+        Column(Modifier.fillMaxSize().verticalScroll(contentScroll).wrapContentWidth(Alignment.CenterHorizontally).widthIn(max=760.dp).fillMaxWidth().padding(start=16.dp,end=16.dp,top=12.dp,bottom=if(showAddFab)84.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if(section == 3) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Column(Modifier.weight(1f)){
@@ -537,10 +545,6 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 Text(LocalDate.now().toString(),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             CashLedgerSummary("كشف التوريد الحالي",sheet.total,sheet.paid,invoices.size)
-            Button(onClick={section=0},modifier=Modifier.fillMaxWidth().heightIn(min=50.dp),shape=RoundedCornerShape(12.dp)){
-                Icon(painterResource(R.drawable.ht_add),null,Modifier.size(21.dp));Spacer(Modifier.width(8.dp))
-                Text(if(invoices.isNotEmpty()||hasPendingInvoice()||sheetId in savedIds)"استكمال التحصيل" else "تسجيل تحصيل")
-            }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 SectionTitle("آخر الكشوف",Modifier.weight(1f))
                 TextButton(onClick={section=1}){Text("عرض الكل")}
@@ -647,7 +651,6 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             TextButton(onClick={section=3}){Text("رجوع")}
         }
         var showSheetAgent by remember(sheetId){mutableStateOf(agent.isBlank()||code.isBlank())}
-        var recordsOnly by remember(sheetId,editorStartsWithRecords){mutableStateOf(editorStartsWithRecords)}
         Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
             Column(Modifier.padding(horizontal=10.dp,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -840,6 +843,22 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 val printAction:(()->Unit)?=if(saved.invoices.isNotEmpty()&&saved.agentName.isNotBlank()&&saved.agentCode.isNotBlank()) { {requestPrint(saved)} } else null
                 CashSavedSheetCard(saved, print=printAction){openSavedSheet(saved.id)}
             }}
+        }
+        }
+        if(showAddFab){
+            FloatingActionButton(
+                onClick={
+                    if(defaultAgent.isBlank()||defaultCode.isBlank()){
+                        section=8
+                    }else{
+                        val alreadyEditor=section==0
+                        editorStartsWithRecords=false;recordsOnly=false;historyCustomer=null;notice="";section=0
+                        if(alreadyEditor)contentScope.launch{contentScroll.animateScrollTo(0)}
+                    }
+                },
+                modifier=Modifier.align(Alignment.BottomStart).padding(16.dp).size(58.dp),
+                shape=CircleShape,containerColor=MaterialTheme.colorScheme.primary,contentColor=MaterialTheme.colorScheme.onPrimary
+            ){Icon(painterResource(R.drawable.ht_add),contentDescription="إضافة تحصيل",modifier=Modifier.size(28.dp))}
         }
         }
         }
