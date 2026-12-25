@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF008A55), secondary = Color(0xFF082C50))) {
+            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF008A55), secondary = Color(0xFF082C50), primaryContainer = Color(0xFFDCF5E8), onPrimaryContainer = Color(0xFF082C50), secondaryContainer = Color(0xFFE1EBF3), tertiary = Color(0xFF006B50), background = Color(0xFFF5F7FA), surface = Color.White, surfaceVariant = Color(0xFFE8EDF1), onSurface = Color(0xFF102B42))) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { CollectionEditor() }
             }
         }
@@ -283,16 +283,58 @@ private fun CollectionEditor() {
         }
         exportSheet = null
     }
-    var section by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+    var section by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(3) }
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        Text("CashTracker", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(16.dp))
-        TabRow(selectedTabIndex = section) {
-            listOf("التحصيل","الكشوف","النسخ الاحتياطي").forEachIndexed { index,label ->
-                Tab(selected = section == index,enabled = !cloudBusy,onClick = { section = index },text = { Text(label) })
+        Surface(color = MaterialTheme.colorScheme.secondary) {
+            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("CashTracker", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                    Text("إدارة التحصيل والمبيعات", color = Color(0xFFDCE9F3), style = MaterialTheme.typography.labelMedium)
+                }
+                TextButton(onClick = { section = 5 }, enabled = !cloudBusy) { Text("الإعدادات", color = Color.White) }
             }
         }
         key(section) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if(section == 3) {
+            Text("نظرة عامة", style = MaterialTheme.typography.headlineSmall)
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary, contentColor = Color.White)) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("تحصيل الكشف الحالي")
+                    Text(sheet.paid.toPlainString() + " ج.م", style = MaterialTheme.typography.headlineLarge)
+                    Text("الفواتير: " + invoices.size + "   |   المتبقي: " + sheet.remaining.toPlainString())
+                }
+            }
+            Button(onClick = { section = 0 }, modifier = Modifier.fillMaxWidth()) { Text("تسجيل تحصيل") }
+            OutlinedButton(onClick = { section = 1 }, modifier = Modifier.fillMaxWidth()) { Text("الكشوف المحفوظة (" + savedIds.size + ")") }
+            OutlinedButton(onClick = { section = 4 }, modifier = Modifier.fillMaxWidth()) { Text("العملاء (" + customers.size + ")") }
+            OutlinedButton(onClick = { section = 2 }, modifier = Modifier.fillMaxWidth()) { Text("النسخ الاحتياطي و Google Drive") }
+        }
+        if(section == 4) {
+            Text("العملاء", style = MaterialTheme.typography.headlineSmall)
+            var query by remember { mutableStateOf("") }
+            OutlinedTextField(query, { query = it }, label = { Text("بحث عن عميل") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            val matches = if (query.isBlank()) customers else CatalogSearch.matches(customers, query)
+            if (matches.isEmpty()) Text("لا يوجد عملاء مطابقون")
+            matches.forEach { item ->
+                ElevatedCard(onClick = { customer = item.name; section = 0 }, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) { Text(item.name); if(item.code.isNotBlank()) Text(item.code) }
+                }
+            }
+        }
+        if(section == 5) {
+            Text("الإعدادات", style = MaterialTheme.typography.headlineSmall)
+            OutlinedTextField(agent, { agent = it }, label = { Text("اسم المندوب") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(code, { code = it }, label = { Text("كود المندوب") }, modifier = Modifier.fillMaxWidth())
+            OutlinedButton(onClick = { section = 2 }, modifier = Modifier.fillMaxWidth()) { Text("التخزين والنسخ الاحتياطي") }
+            OutlinedButton(onClick = { section = 6 }, modifier = Modifier.fillMaxWidth()) { Text("حول التطبيق") }
+        }
+        if(section == 6) {
+            Text("CashTracker", style = MaterialTheme.typography.headlineLarge)
+            Text("إدارة التحصيل والمبيعات")
+            Text("الإصدار " + (context.packageManager.getPackageInfo(context.packageName,0).versionName ?: ""))
+            Text("تطبيق مستقل لإدارة كشوف التحصيل والفواتير والإيصالات.")
+        }
         if(section == 0) {
         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
             Column(Modifier.padding(16.dp)) {
@@ -443,6 +485,11 @@ private fun CollectionEditor() {
         }
         if(notice.isNotBlank()) Text(notice)
         }
+        }
+        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+            listOf(Triple(3,"⌂","الرئيسية"),Triple(0,"+","التحصيل"),Triple(1,"▤","الكشوف"),Triple(4,"●","العملاء"),Triple(5,"⚙","الإعدادات")).forEach { (id,symbol,label) ->
+                NavigationBarItem(selected = section == id, onClick = { section = id }, enabled = !cloudBusy, icon = { Text(symbol, style = MaterialTheme.typography.titleLarge) }, label = { Text(label, style = MaterialTheme.typography.labelSmall) })
+            }
         }
     }
 }
