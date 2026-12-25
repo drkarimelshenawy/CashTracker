@@ -113,6 +113,10 @@ class LaunchAndNotificationAuditTest {
             compose.onNodeWithText("حالة السداد").performScrollTo()
             assertTrue(compose.onNodeWithText("حالة السداد").fetchSemanticsNode().boundsInRoot.top < compose.onNodeWithText("طريقة السداد").fetchSemanticsNode().boundsInRoot.top)
             capture("payment-status")
+            compose.onNodeWithText("صورة الفاتورة (اختياري)").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("اختيار صورة").assertExists()
+            compose.onNodeWithText("تصوير").assertExists()
+            capture("invoice-attachment")
             compose.onNodeWithText("إضافة للسجل").performScrollTo().performClick()
             awaitText("الفواتير المسجلة (1)")
             compose.onNodeWithText("حفظ وإنهاء").performClick()
@@ -227,5 +231,30 @@ class LaunchAndNotificationAuditTest {
             compose.onNodeWithContentDescription("إغلاق الإعلان").performClick()
             compose.onNodeWithText(title).assertDoesNotExist()
         }
+    }
+
+    @Test fun optionalInvoicePhotoStagesThenMovesWithoutCreatingCollection(){
+        val staged=ReceiptStore(c,invoicePhotos=true,staged=true)
+        val final=ReceiptStore(c,invoicePhotos=true)
+        val owner=java.util.UUID.randomUUID().toString()
+        val invoice=java.util.UUID.randomUUID().toString()
+        val cameraDir=File(c.cacheDir,"receipt-camera").apply{mkdirs()}
+        val image=File.createTempFile("fixture-", ".png", cameraDir)
+        val bmp=Bitmap.createBitmap(8,8,Bitmap.Config.ARGB_8888)
+        try{
+            bmp.eraseColor(Color.BLUE)
+            image.outputStream().use{check(bmp.compress(Bitmap.CompressFormat.PNG,100,it))}
+            val uri=androidx.core.content.FileProvider.getUriForFile(c,c.packageName+".receipts",image)
+            val original=staged.add(owner,uri)
+            val bytes=original.readBytes()
+            assertTrue(CollectionStore(c).ids().isEmpty())
+            assertTrue(staged.promote(owner,invoice))
+            assertArrayEquals(bytes,final.list(invoice).single().readBytes())
+            assertTrue(staged.list(owner).isEmpty())
+            staged.undoPromote(owner,invoice)
+            assertArrayEquals(bytes,staged.list(owner).single().readBytes())
+            assertTrue(final.list(invoice).isEmpty())
+            staged.remove(owner,staged.list(owner).single())
+        }finally{bmp.recycle();image.delete()}
     }
 }
