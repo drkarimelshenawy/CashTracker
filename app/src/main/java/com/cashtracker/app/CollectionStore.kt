@@ -8,6 +8,8 @@ import org.json.JSONArray
 import java.io.File
 import java.time.LocalDate
 
+class DuplicateCollectionNumberException: IllegalArgumentException("Duplicate collection number")
+
 class CollectionStore(context: Context) {
     private val dir = File(context.filesDir, "collections").apply { mkdirs() }
     private fun file(id: String): AtomicFile {
@@ -16,6 +18,9 @@ class CollectionStore(context: Context) {
     }
     @Synchronized fun save(sheet: CollectionSheet) {
         val target = file(sheet.id)
+        val key=collectionNumberKey(sheet.number)
+        val existing=if(sheet.id in ids()) read(sheet.id) else null
+        if(key.isNotBlank() && collectionNumberKey(existing?.number.orEmpty())!=key && findNumber(sheet.number).any{it.id!=sheet.id}) throw DuplicateCollectionNumberException()
         val bytes = encode(sheet).toString().toByteArray(Charsets.UTF_8)
         val stream = target.startWrite()
         try { stream.write(bytes); target.finishWrite(stream) }
@@ -29,6 +34,11 @@ class CollectionStore(context: Context) {
             else -> null
         }
     }.distinct().sorted()
+    @Synchronized fun findNumber(number:String):List<CollectionSheet> {
+        val key=collectionNumberKey(number)
+        return if(key.isBlank()) emptyList() else ids().map{read(it)}.filter{collectionNumberKey(it.number)==key}
+    }
+    @Synchronized fun nextNumber():String=nextCollectionNumber(ids().map{read(it).number})
     companion object {
         fun encode(s: CollectionSheet): JSONObject = JSONObject().apply {
             put("schema", 1); put("id", s.id); put("number", s.number)

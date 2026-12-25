@@ -83,9 +83,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     val draftStore = remember(context) { DraftStore(context) }
     val restored = remember { runCatching { draftStore.read() } }
     val initial = restored.getOrNull()
+    val initialSaved=remember(initial?.sheet?.id){initial?.sheet?.id?.let{runCatching{store.read(it)}.getOrNull()}}
     var sheetId by remember { mutableStateOf(initial?.sheet?.id ?: UUID.randomUUID().toString()) }
-    var sheetNumber by remember { mutableStateOf(initial?.sheet?.number ?: "") }
-    var date by remember { mutableStateOf(initial?.sheet?.date ?: LocalDate.now()) }
+    var sheetNumber by remember { mutableStateOf(initialSaved?.number?.takeIf{it.isNotBlank()} ?: initial?.sheet?.number?.takeIf{it.isNotBlank()} ?: runCatching{store.nextNumber()}.getOrDefault("")) }
+    var date by remember { mutableStateOf(if(initial?.sheet?.number.isNullOrBlank())initialSaved?.date ?: initial?.sheet?.date ?: LocalDate.now() else initial?.sheet?.date ?: LocalDate.now()) }
     var savedIds by remember { mutableStateOf(store.ids()) }
     var notice by remember { mutableStateOf(if(restored.isFailure) "تعذر استعادة المسودة؛ لن يتم استبدالها تلقائياً" else "") }
     // Representative profile is not the header of a historical collection.
@@ -97,8 +98,8 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             agentPrefs.edit().putString("name",defaultAgent).putString("code",defaultCode).apply()
         }
     }
-    var agent by remember { mutableStateOf(initial?.sheet?.agentName?.takeIf { it.isNotBlank() } ?: defaultAgent) }
-    var code by remember { mutableStateOf(initial?.sheet?.agentCode?.takeIf { it.isNotBlank() } ?: defaultCode) }
+    var agent by remember { mutableStateOf(initial?.sheet?.agentName?.takeIf { it.isNotBlank() } ?: initialSaved?.agentName?.takeIf{it.isNotBlank()} ?: defaultAgent) }
+    var code by remember { mutableStateOf(initial?.sheet?.agentCode?.takeIf { it.isNotBlank() } ?: initialSaved?.agentCode?.takeIf{it.isNotBlank()} ?: defaultCode) }
     var customer by remember { mutableStateOf(initial?.customer ?: "") }
     var number by remember { mutableStateOf(initial?.invoice ?: "") }
     var amount by remember { mutableStateOf(initial?.amount ?: "") }
@@ -300,7 +301,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         val restore = cloudRestore
         val password = backupPassword
         if (!restore) {
-            val saved = runCatching { draftStore.save(draft); store.save(sheet) }
+            val saved = runCatching { draftStore.save(draft); if(invoices.isNotEmpty()||sheetId in store.ids())store.save(sheet); Unit }
             if (saved.isFailure) { cloudBusy = false; notice = "تعذر حفظ البيانات"; return }
         }
         Thread {
@@ -344,7 +345,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if(uri != null) runCatching {
             draftStore.save(draft)
-            store.save(sheet)
+            if(invoices.isNotEmpty()||sheetId in store.ids())store.save(sheet)
             val temp = File.createTempFile("backup-", ".zip",context.cacheDir)
             try {
                 temp.outputStream().use { BackupExport.write(context,it) }
@@ -400,36 +401,101 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     fun hasPendingInvoice() = customer.isNotBlank()||number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank()
     fun saveCurrentSheet(){
         if(hasPendingInvoice()){notice="أضف الفاتورة الحالية أولًا، ثم احفظ الكشف";return}
-        runCatching { require(agent.isNotBlank()&&code.isNotBlank());store.save(sheet) }
+        runCatching { require(agent.isNotBlank()&&code.isNotBlank()&&sheet.number.isNotBlank());store.save(sheet) }
             .onSuccess {
                 savedIds=store.ids();notice="";historyCustomer=null;section=1
                 android.widget.Toast.makeText(context,"تم حفظ الكشف",android.widget.Toast.LENGTH_SHORT).show()
             }
-            .onFailure { notice="تعذر الحفظ؛ راجع اسم وكود المندوب والبيانات" }
+            .onFailure { notice=if(it is DuplicateCollectionNumberException) "رقم الكشف موجود بالفعل؛ افتح الكشف الموجود" else "تعذر الحفظ؛ راجع رقم الكشف واسم وكود المندوب والبيانات" }
+    }
+    var editorStartsWithRecords by remember { mutableStateOf(false) }
+    var numberPicker by remember { mutableStateOf(false) }
+    var numberChoice by remember { mutableStateOf("") }
+    fun persistCurrentForSwitch(){
+        // Never create an empty saved sheet simply because a suggested number exists.
+        if(invoices.isNotEmpty()||sheetId in store.ids()){
+            require((sheet.number.isNotBlank()||sheetId in store.ids())&&agent.isNotBlank()&&code.isNotBlank())
+            store.save(sheet)
+        }
     }
     fun openSavedSheet(id:String) {
-        if(id==sheetId){historyCustomer=null;section=0;return}
+        val previous=runCatching{store.read(id)}.getOrElse{notice="تعذر قراءة الكشف";return}
+        if(id==sheetId){
+            // Rehydrate the saved identity even if a stale draft lost its header.
+            val missingHeader=sheetNumber.isBlank()
+            sheetNumber=previous.number.ifBlank{sheetNumber}
+            if(missingHeader||agent.isBlank())agent=previous.agentName
+            if(missingHeader||code.isBlank())code=previous.agentCode
+            if(missingHeader)date=previous.date
+            // Retain legitimate draft edits and any unfinished invoice on the same sheet.
+            historyCustomer=null;notice="";editorStartsWithRecords=true;section=0;numberPicker=false
+            return
+        }
         if(hasPendingInvoice()){notice="أكمل الفاتورة الحالية قبل فتح كشف آخر";return}
-        runCatching {
-            if(invoices.isNotEmpty()||sheetNumber.isNotBlank())store.save(sheet)
-            store.read(id)
+        runCatching{
+            persistCurrentForSwitch()
+            previous
         }.onSuccess { old ->
             savedIds=store.ids();sheetId=old.id;sheetNumber=old.number;date=old.date
             agent=old.agentName;code=old.agentCode
             invoices.clear();invoices.addAll(old.invoices)
-            customer="";number="";amount="";paid="";reference="";notes="";error=""
-            historyCustomer=null;notice="تم فتح الكشف";section=0
-        }.onFailure { notice="تعذر قراءة الكشف أو حفظ المسودة الحالية" }
+            customer="";number="";amount="";paid="";reference="";notes="";error="";method=PaymentMethod.CASH
+            historyCustomer=null;notice="";editorStartsWithRecords=true;section=0;numberPicker=false
+        }.onFailure { notice="تعذر حفظ الكشف الحالي؛ راجع رقمه قبل الانتقال" }
     }
-    fun startNewSheet() {
+    fun startNewSheet(requested:String?=null) {
         if(hasPendingInvoice()){notice="أكمل الفاتورة الحالية أولًا";return}
         if(defaultAgent.isBlank()||defaultCode.isBlank()){notice="أكمل بيانات المندوب الافتراضي أولًا";section=8;return}
-        runCatching { if(invoices.isNotEmpty()||sheetNumber.isNotBlank())store.save(sheet) }.onSuccess {
-            savedIds=store.ids();sheetId=UUID.randomUUID().toString();sheetNumber="";date=LocalDate.now()
+        runCatching {
+            persistCurrentForSwitch()
+            val chosen=requested ?: store.nextNumber()
+            require(chosen.isNotBlank())
+            if(store.findNumber(chosen).isNotEmpty())throw DuplicateCollectionNumberException()
+            chosen
+        }.onSuccess { chosen ->
+            savedIds=store.ids();sheetId=UUID.randomUUID().toString();sheetNumber=chosen;date=LocalDate.now()
             agent=defaultAgent;code=defaultCode;invoices.clear()
             customer="";number="";amount="";paid="";reference="";notes="";error="";method=PaymentMethod.CASH
-            notice="تم فتح كشف جديد";section=0
-        }.onFailure{notice="تعذر حفظ الكشف السابق"}
+            notice="";editorStartsWithRecords=false;section=0;numberPicker=false
+        }.onFailure{notice=if(it is DuplicateCollectionNumberException)"رقم الكشف موجود؛ اختر الكشف من القائمة" else "تعذر حفظ الكشف السابق أو اقتراح رقم جديد"}
+    }
+    fun chooseNewNumber(chosen:String){
+        if(chosen.isBlank())return
+        runCatching {
+            if(store.findNumber(chosen).isNotEmpty())throw DuplicateCollectionNumberException()
+            val savedCurrent=if(sheetId in store.ids())store.read(sheetId) else null
+            if(savedCurrent==null||savedCurrent.number.isBlank()){
+                // Number selection must not discard invoices or an unfinished entry in a new draft.
+                sheetNumber=chosen;numberPicker=false;notice=""
+            } else startNewSheet(chosen)
+        }.onFailure{notice="رقم الكشف موجود بالفعل أو تعذر التحقق منه"}
+    }
+    if(numberPicker){
+        val result=remember(savedIds){runCatching{store.ids().map{store.read(it)}}}
+        val matches=result.getOrDefault(emptyList()).filter{numberChoice.isBlank()||collectionNumberKey(it.number).contains(collectionNumberKey(numberChoice))}.sortedByDescending{it.date}
+        val exact=result.getOrDefault(emptyList()).filter{collectionNumberKey(it.number)==collectionNumberKey(numberChoice)&&numberChoice.isNotBlank()}
+        AlertDialog(onDismissRequest={numberPicker=false},title={Text("اختيار رقم الكشف")},text={
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                OutlinedTextField(numberChoice,{numberChoice=invoiceDigits(it)},label={Text("رقم كشف سابق أو جديد")},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
+                if(result.isFailure) Text("تعذر قراءة بعض الكشوف؛ لا يمكن التحقق من الرقم",color=MaterialTheme.colorScheme.error)
+                else{
+                    Text("الكشوف المحفوظة",style=MaterialTheme.typography.labelLarge)
+                    Column(Modifier.fillMaxWidth().heightIn(max=240.dp).verticalScroll(rememberScrollState())){
+                        matches.forEach{item->
+                            TextButton(onClick={openSavedSheet(item.id)},modifier=Modifier.fillMaxWidth()){
+                                Text("كشف "+item.number.ifBlank{"بدون رقم"}+" · "+item.date+" · "+item.agentName)
+                            }
+                        }
+                        if(matches.isEmpty())Text("لا توجد كشوف بهذا الرقم",style=MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if(notice.isNotBlank())Text(notice,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+            }
+        },confirmButton={
+            TextButton(enabled=result.isSuccess&&numberChoice.isNotBlank()&&exact.size<=1,onClick={
+                if(exact.size==1)openSavedSheet(exact.first().id) else chooseNewNumber(numberChoice)
+            }){Text(if(exact.size==1)"فتح الكشف" else "رقم جديد")}
+        },dismissButton={TextButton(onClick={numberPicker=false}){Text("إلغاء")}})
     }
     val printable=invoices.isNotEmpty()&&agent.isNotBlank()&&code.isNotBlank()&&!hasPendingInvoice()
     val selectedPrintSheet=printTarget ?: sheet
@@ -473,7 +539,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             CashLedgerSummary("كشف التوريد الحالي",sheet.total,sheet.paid,invoices.size)
             Button(onClick={section=0},modifier=Modifier.fillMaxWidth().heightIn(min=50.dp),shape=RoundedCornerShape(12.dp)){
                 Icon(painterResource(R.drawable.ht_add),null,Modifier.size(21.dp));Spacer(Modifier.width(8.dp))
-                Text(if(invoices.isNotEmpty()||hasPendingInvoice()||sheetNumber.isNotBlank())"استكمال التحصيل" else "تسجيل تحصيل")
+                Text(if(invoices.isNotEmpty()||hasPendingInvoice()||sheetId in savedIds)"استكمال التحصيل" else "تسجيل تحصيل")
             }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 SectionTitle("آخر الكشوف",Modifier.weight(1f))
@@ -562,7 +628,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                     val value=profileCode.trim()
                     require(agentPrefs.edit().putString("name",name).putString("code",value).commit())
                     defaultAgent=name;defaultCode=value
-                    if(invoices.isEmpty()&&sheetNumber.isBlank()&&customer.isBlank()&&number.isBlank()&&amount.isBlank()&&paid.isBlank()&&notes.isBlank()&&reference.isBlank()){
+                    if(invoices.isEmpty()&&sheetId !in savedIds&&customer.isBlank()&&number.isBlank()&&amount.isBlank()&&paid.isBlank()&&notes.isBlank()&&reference.isBlank()){
                         agent=name;code=value
                     }
                 }.onSuccess { notice="تم حفظ بيانات المندوب الافتراضي";section=5 }
@@ -581,7 +647,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             TextButton(onClick={section=3}){Text("رجوع")}
         }
         var showSheetAgent by remember(sheetId){mutableStateOf(agent.isBlank()||code.isBlank())}
-        var recordsOnly by remember(sheetId){mutableStateOf(false)}
+        var recordsOnly by remember(sheetId,editorStartsWithRecords){mutableStateOf(editorStartsWithRecords)}
         Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
             Column(Modifier.padding(horizontal=10.dp,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -593,7 +659,13 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                     OutlinedTextField(code,{code=it},label={Text("كود المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true)
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
-                    OutlinedTextField(sheetNumber,{sheetNumber=it},label={Text("رقم الكشف")},modifier=Modifier.weight(1f),singleLine=true,shape=RoundedCornerShape(12.dp))
+                    OutlinedButton(onClick={numberChoice="";notice="";numberPicker=true},modifier=Modifier.weight(1f).heightIn(min=48.dp),shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=4.dp)){
+                        Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.weight(1f)){
+                            Text("رقم الكشف",style=MaterialTheme.typography.labelSmall)
+                            Text(sheetNumber.ifBlank{"اختيار"},style=MaterialTheme.typography.titleSmall)
+                        }
+                        Text("▾")
+                    }
                     DateField("التاريخ",date.toString(),{date=LocalDate.parse(it)},true,Modifier.weight(1f))
                 }
             }

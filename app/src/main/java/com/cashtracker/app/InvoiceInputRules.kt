@@ -21,3 +21,13 @@ internal fun printedInvoiceNotes(manual:String,total:java.math.BigDecimal,paid:j
     val note=manual.trim()
     return if(note.isBlank()||note==status)status else status+" - "+note
 }
+
+/** Numeric collection identities compare consistently across Arabic/Western digit scripts. */
+internal fun collectionNumberKey(value:String):String {
+    val v=value.trim()
+    return if(isInvoiceDigits(v))invoiceDigits(v).toBigInteger().toString() else v.lowercase(java.util.Locale.ROOT)
+}
+internal fun nextCollectionNumber(numbers:List<String>):String {
+    val biggest=numbers.map{it.trim()}.filter{isInvoiceDigits(it)}.map{invoiceDigits(it).toBigInteger()}.maxOrNull() ?: java.math.BigInteger.ZERO
+    return biggest.add(java.math.BigInteger.ONE).toString()
+}
