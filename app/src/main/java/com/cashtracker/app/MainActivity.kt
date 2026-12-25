@@ -39,8 +39,14 @@ import java.math.BigDecimal
 import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
+    private var resumeTick by mutableIntStateOf(0)
+    private var incoming by mutableStateOf<android.content.Intent?>(null)
+    override fun onResume(){super.onResume();resumeTick++}
+    override fun onNewIntent(intent:android.content.Intent){super.onNewIntent(intent);setIntent(intent);incoming=intent}
+    fun consumeNotice(){incoming=null}
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        incoming=intent
         setContent {
             val prefs = remember { getSharedPreferences("cashtracker_appearance", MODE_PRIVATE) }
             var dark by remember { mutableStateOf(prefs.getBoolean("dark", false)) }
@@ -51,7 +57,16 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme=cashColors(dark),typography=cashTypography(),shapes=Shapes(small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(22.dp))) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
-                        CollectionEditor { dark = !dark; prefs.edit().putBoolean("dark",dark).apply() }
+                        val scope=rememberCoroutineScope()
+                        val updateSession=remember { CashUpdateSession(this@MainActivity,scope) }
+                        LaunchedEffect(resumeTick){
+                            CashUpdatePreferences.schedule(this@MainActivity)
+                            AppCoreInstallation.refresh(this@MainActivity)
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){UpdateNoticeCenter.cleanupInstalled(applicationContext)}
+                            if(incoming?.action!=UpdateNoticeCenter.OPEN)updateSession.check(false)
+                        }
+                        CollectionEditor(updateSession,incoming,{consumeNotice()}) { dark = !dark; prefs.edit().putBoolean("dark",dark).apply() }
+                        CashUpdateDialog(true,updateSession)
                     }
                 }
             }
@@ -60,7 +75,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun CollectionEditor(toggleAppearance:()->Unit) {
+private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.content.Intent?,consumeNotice:()->Unit,toggleAppearance:()->Unit) {
     val context = LocalContext.current
     val store = remember(context) { CollectionStore(context) }
     val customerStore = remember(context) { CustomerStore(context) }
@@ -320,6 +335,13 @@ private fun CollectionEditor(toggleAppearance:()->Unit) {
         exportSheet = null
     }
     var section by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(if(defaultAgent.isBlank() || defaultCode.isBlank()) 8 else 3) }
+    LaunchedEffect(incoming,cloudBusy){
+        if(incoming==null||cloudBusy)return@LaunchedEffect
+        val expected=UpdateNoticeCenter.tapCode(context,incoming)
+        if(expected!=null){section=9;updateSession.check(true,expected)}
+        else if(incoming.action==CashNoticeInbox.OPEN)section=10
+        consumeNotice()
+    }
     var historyCustomer by remember { mutableStateOf<Customer?>(null) }
     fun hasPendingInvoice() = customer.isNotBlank()||number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank()
     fun saveCurrentSheet(){
@@ -375,7 +397,7 @@ private fun CollectionEditor(toggleAppearance:()->Unit) {
         }){Text("تصدير PDF")}}
     )
     BackHandler(enabled=section!=3 || cloudBusy) {
-        if(!cloudBusy) { if(section==4&&historyCustomer!=null){historyCustomer=null;section=4}else section=if(section in listOf(2,6,8))5 else 3 }
+        if(!cloudBusy) { if(section==4&&historyCustomer!=null){historyCustomer=null;section=4}else section=if(section in listOf(2,6,8,9,10))5 else 3 }
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         CompactCashHeader(if(section==0)agent else defaultAgent, toggleAppearance)
@@ -457,9 +479,15 @@ private fun CollectionEditor(toggleAppearance:()->Unit) {
             SettingsGroup("التطبيق"){
                 SettingsRow("المظهر الفاتح والداكن",R.drawable.nav_settings){toggleAppearance()}
                 CashDivider()
+                SettingsRow("التحديثات",R.drawable.nav_reports){section=9}
+                CashDivider()
+                SettingsRow("الإشعارات",R.drawable.ct_notification){section=10}
+                CashDivider()
                 SettingsRow("حول التطبيق",R.drawable.ht_info){section=6}
             }
         }
+        if(section == 9){CashUpdatesScreen(updateSession)}
+        if(section == 10){CashInboxScreen(updateSession)}
         if(section == 8){
             var profileName by remember { mutableStateOf(defaultAgent) }
             var profileCode by remember { mutableStateOf(defaultCode) }
@@ -692,7 +720,7 @@ private fun CollectionEditor(toggleAppearance:()->Unit) {
                 }
             }
         }else if(!cloudBusy){
-            TextButton(onClick={if(section==4&&historyCustomer!=null)historyCustomer=null else section=if(section in listOf(2,6,8))5 else 3},modifier=Modifier.fillMaxWidth()){Text("رجوع")}
+            TextButton(onClick={if(section==4&&historyCustomer!=null)historyCustomer=null else section=if(section in listOf(2,6,8,9,10))5 else 3},modifier=Modifier.fillMaxWidth()){Text("رجوع")}
         }
     }
 }
