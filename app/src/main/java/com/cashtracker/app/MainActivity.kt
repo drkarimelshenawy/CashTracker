@@ -44,8 +44,10 @@ import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
     private var resumeTick by mutableIntStateOf(0)
+    private var isForeground by mutableStateOf(false)
     private var incoming by mutableStateOf<android.content.Intent?>(null)
-    override fun onResume(){super.onResume();resumeTick++}
+    override fun onResume(){super.onResume();isForeground=true;resumeTick++}
+    override fun onPause(){isForeground=false;super.onPause()}
     override fun onNewIntent(intent:android.content.Intent){super.onNewIntent(intent);setIntent(intent);incoming=intent}
     fun consumeNotice(){incoming=null}
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,7 +90,7 @@ class MainActivity : ComponentActivity() {
                             CashLaunchSplash()
                             BackHandler { showSplash = false }
                         } else {
-                            CollectionEditor(updateSession,incoming,{consumeNotice()}) { dark = !dark; prefs.edit().putBoolean("dark",dark).apply() }
+                            CollectionEditor(updateSession,incoming,{consumeNotice()},isForeground) { dark = !dark; prefs.edit().putBoolean("dark",dark).apply() }
                             CashUpdateDialog(true,updateSession)
                         }
                     }
@@ -119,7 +121,7 @@ private fun CashLaunchSplash() {
 }
 
 @Composable
-private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.content.Intent?,consumeNotice:()->Unit,toggleAppearance:()->Unit) {
+private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.content.Intent?,consumeNotice:()->Unit,foreground:Boolean,toggleAppearance:()->Unit) {
     val context = LocalContext.current
     val store = remember(context) { CollectionStore(context) }
     val customerStore = remember(context) { CustomerStore(context) }
@@ -745,6 +747,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         CompactCashHeader((if(section==0)agent else defaultAgent).ifBlank { googleAccount?.let{it.name.ifBlank{it.email}} ?: "الحساب" }, toggleAppearance, {if(!cloudBusy)section=11})
         Box(Modifier.weight(1f).fillMaxWidth()){
+        CashNoticePopup(
+            eligible=foreground&&section==3&&!cloudBusy&&!keyboardVisible&&!showPrintPicker&&!showPrintOptions&&!updateSession.visible&&incoming==null,
+            onOpenInbox={section=10}
+        )
         key(section) {
         val contentScroll=rememberScrollState()
         val contentScope=rememberCoroutineScope()
@@ -757,6 +763,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 }
                 Text(LocalDate.now().toString(),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            CashBulletinBanner()
             CashLedgerSummary("كشف التوريد الحالي"+sheetNumber.takeIf{it.isNotBlank()}?.let{" · "+it}.orEmpty(),sheet.total,sheet.paid,invoices.size)
             CashHomeActions(onAdd={openCollectionEntry()},onPrint={showPrintPicker=true})
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -1241,6 +1248,8 @@ private fun CashAboutScreen() {
         text={Column(Modifier.heightIn(max=440.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Text("بيانات العمل",style=MaterialTheme.typography.titleSmall)
             Text("يحفظ التطبيق بيانات المندوب والعملاء والفواتير والمدفوعات والمرفقات في مساحة التطبيق على الجهاز. يمكنك العمل دون ربط Google Drive.")
+            Text("حساب التطبيق",style=MaterialTheme.typography.titleSmall)
+            Text("عند ربط حساب Google يمكنك اختيار الموافقة على تسجيل اسمك وبريدك الموثق في AppCore للتعريف بالحساب والدعم. لا تُرسل بيانات العمل إلى هذا السجل. يمكن طلب حذف السجل عبر بريد الدعم، وتسجيل الخروج لا يحذف بيانات العمل أو السجل المركزي.")
             Text("النسخ الاحتياطي والاستعادة",style=MaterialTheme.typography.titleSmall)
             Text("يمكنك حفظ نسخة احتياطية محليًا أو رفعها إلى Google Drive بموافقتك. التشفير بكلمة مرور اختياري. احتفظ بالنسخ غير المشفرة في مكان خاص، وبكلمة مرور النسخة المشفرة لاستعادتها.")
             Text("ملفات PDF والمشاركة",style=MaterialTheme.typography.titleSmall)

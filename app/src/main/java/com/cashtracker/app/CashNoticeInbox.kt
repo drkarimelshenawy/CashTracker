@@ -28,14 +28,27 @@ internal object CashNoticeInbox {
         val next=(listOf(Entry(id,title,body,update,System.currentTimeMillis()))+old).take(100)
         val a=JSONArray()
         next.forEach{a.put(JSONObject().put("id",it.id).put("title",it.title).put("body",it.body).put("update",it.update).put("time",it.time))}
-        if(prefs(c).edit().putString("items",a.toString()).commit())changes.value++
+        val edit=prefs(c).edit().putString("items",a.toString())
+        // Only newly received ordinary notifications can create a popup. Updates have their own UI.
+        if(!update)edit.putString("pending_popup",id)
+        if(edit.commit())changes.value++
     }
-    @Synchronized fun clear(c:Context){if(prefs(c).edit().remove("items").commit())changes.value++}
+    @Synchronized fun takePendingPopup(c:Context):Entry?{
+        val id=prefs(c).getString("pending_popup",null)?:return null
+        if(!prefs(c).edit().remove("pending_popup").commit())return null
+        val now=System.currentTimeMillis()
+        return read(c).firstOrNull{it.id==id&&!it.update&&now>=it.time&&now-it.time<24L*60*60*1000}
+    }
+    @Synchronized fun clearPendingPopup(c:Context){
+        if(prefs(c).contains("pending_popup")&&prefs(c).edit().remove("pending_popup").commit())changes.value++
+    }
+    @Synchronized fun clear(c:Context){if(prefs(c).edit().remove("items").remove("pending_popup").commit())changes.value++}
 }
 @Composable internal fun CashInboxScreen(session:CashUpdateSession){
     val c=LocalContext.current
     val revision by CashNoticeInbox.revision.collectAsState()
     val entries=remember(revision){CashNoticeInbox.read(c)}
+    LaunchedEffect(revision){CashNoticeInbox.clearPendingPopup(c)}
     PageHeading("الإشعارات","التحديثات والأخبار المستلمة")
     if(entries.isEmpty())Text("لا توجد إشعارات")
     else {

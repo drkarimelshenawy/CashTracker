@@ -55,7 +55,7 @@ object AppCoreInstallation {
     fun notificationStatus(c:Context)=prefs(c).getString("push","").orEmpty()
     @Synchronized fun setConsent(c:Context,value:Boolean){
         check(prefs(c).edit().putBoolean("notifications",value).commit())
-        if(!value){c.getSystemService(NotificationManager::class.java).cancelAll();UpdateNoticeCenter.clear(c)}
+        if(!value){c.getSystemService(NotificationManager::class.java).cancelAll();UpdateNoticeCenter.clear(c);CashNoticeInbox.clearPendingPopup(c)}
         refresh(c,true)
     }
     fun refresh(context:Context,force:Boolean=false){
@@ -63,7 +63,7 @@ object AppCoreInstallation {
         if(!consent(context) && prefs(context).getString("uid","").isNullOrEmpty() && !prefs(context).getBoolean("updateTopicPending",false))return
         val now=SystemClock.elapsedRealtime()
         val effectivePermission=enabled(context)
-        if(!effectivePermission)UpdateNoticeCenter.clear(context)
+        if(!effectivePermission){UpdateNoticeCenter.clear(context);CashNoticeInbox.clearPendingPopup(context)}
         synchronized(refreshLock){
             // A system permission change must bypass the ordinary foreground throttle.
             val permissionChanged=lastEffectivePermission!=effectivePermission
@@ -159,12 +159,14 @@ object AppCoreInstallation {
         if(!configured()||!enabled(c))return
         val notice=NotificationContract.parse(message.data,BuildConfig.VERSION_CODE)?:return
         val (id,title,body)=notice
-        CashNoticeInbox.add(c,id,title,body,false)
         val p=prefs(c)
         val prior=runCatching{val a=org.json.JSONArray(p.getString("seenOrdered","[]"));List(a.length()){a.getString(it)}}.getOrDefault(emptyList())
         val legacy=p.getStringSet("seen",emptySet()).orEmpty().sorted()
         val next=NotificationContract.remember((legacy+prior).distinct(),id)?:return
         if(!p.edit().putString("seenOrdered",org.json.JSONArray(next).toString()).remove("seen").commit())return
+        // Journal delivery before adding the eligible popup, preventing replay even if the inbox rolled over.
+        if(!enabled(c))return
+        CashNoticeInbox.add(c,id,title,body,false)
         createChannel(c)
         val open=PendingIntent.getActivity(c,id.hashCode(),Intent(c,MainActivity::class.java).setAction(CashNoticeInbox.OPEN),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n=NotificationCompat.Builder(c,NOTIFICATION_CHANNEL).setSmallIcon(R.drawable.ct_notification).setContentTitle(title).setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setAutoCancel(true).setContentIntent(open).build()

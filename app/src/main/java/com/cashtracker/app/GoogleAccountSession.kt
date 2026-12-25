@@ -55,6 +55,16 @@ internal object GoogleAccountSession {
         check(p.edit().putString("email",email).putString("name",name).putString("photo",photo).commit())
         return checkNotNull(current(activity))
     }
+    /** Uses the already verified, isolated Google session; tokens never enter local preferences. */
+    internal fun registryIdentityToken(c:Context,email:String):String {
+        check(AppCoreInstallation.configured() && current(c)?.email?.equals(email,true)==true)
+        val user=requireNotNull(auth(c).currentUser)
+        check(!user.isAnonymous && user.isEmailVerified && user.email?.equals(email,true)==true &&
+            user.providerData.any{it.providerId=="google.com"})
+        val result=Tasks.await(user.getIdToken(true),20,TimeUnit.SECONDS)
+        check(result.claims["email_verified"]==true && current(c)?.email?.equals(email,true)==true)
+        return requireNotNull(result.token).also{check(it.isNotBlank())}
+    }
     suspend fun signOut(c:Context){
         CashSyncPrefs.unlink(c)
         if(AppCoreInstallation.configured())auth(c).signOut()
