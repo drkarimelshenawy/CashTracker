@@ -22,6 +22,13 @@ internal object CashNoticeInbox {
         val a=JSONArray(prefs(c).getString("items","[]"))
         List(a.length()){i->a.getJSONObject(i).let{Entry(it.getString("id"),it.getString("title"),it.getString("body"),it.getBoolean("update"),it.getLong("time"))}}
     }.getOrDefault(emptyList())
+    private const val QUEUE="pending_popup_ids"
+    private fun pendingIds(c:Context):List<String>{
+        val p=prefs(c)
+        val stored=runCatching{val a=JSONArray(p.getString(QUEUE,"[]"));List(a.length()){a.getString(it)}}.getOrDefault(emptyList())
+        return (listOfNotNull(p.getString("pending_update_popup",null),p.getString("pending_popup",null))+stored).distinct().takeLast(100)
+    }
+    private fun queueEdit(c:Context,ids:List<String>,edit:android.content.SharedPreferences.Editor=prefs(c).edit())=edit.putString(QUEUE,JSONArray(ids).toString()).remove("pending_popup").remove("pending_update_popup")
     @Synchronized fun add(c:Context,id:String,title:String,body:String,update:Boolean,popup:Boolean=!update){
         val old=read(c)
         if(old.any{it.id==id})return
@@ -29,45 +36,40 @@ internal object CashNoticeInbox {
         val a=JSONArray()
         next.forEach{a.put(JSONObject().put("id",it.id).put("title",it.title).put("body",it.body).put("update",it.update).put("time",it.time))}
         val edit=prefs(c).edit().putString("items",a.toString())
-        // Keep separate pending notices so a regular message cannot erase a
-        // verified update popup (or vice versa). The inbox always retains both.
-        if(popup)edit.putString(if(update)"pending_update_popup" else "pending_popup",id)
-        if(edit.commit())changes.value++
+        // Keep each unread popup until an explicit acknowledgement. Never replace an earlier ordinary message.
+        val ids=(pendingIds(c)+if(popup)listOf(id) else emptyList()).distinct().filter{candidate->next.any{it.id==candidate}}
+        if(queueEdit(c,ids,edit).commit())changes.value++
     }
-    @Synchronized fun takePendingPopup(c:Context):Entry?{
-        val p=prefs(c)
+    private fun eligible(c:Context,entry:Entry,now:Long):Boolean{
+        if(entry.time>now||now-entry.time>=24L*60*60*1000)return false
+        if(!entry.update)return true
+        val code=entry.id.removePrefix("update_").toLongOrNull()?:return false
+        return UpdateNoticeContract.newer(code,BuildConfig.VERSION_CODE.toLong())
+    }
+    @Synchronized fun peekPendingPopup(c:Context):Entry?{
         val now=System.currentTimeMillis()
-        val entries=read(c)
-        val ordinary=p.getString("pending_popup",null)
-        val update=p.getString("pending_update_popup",null)
-        // Prioritize an available verified update; a stale/historical item is never shown.
-        for((key,id) in listOf("pending_update_popup" to update,"pending_popup" to ordinary)){
-            if(id==null)continue
-            if(!p.edit().remove(key).commit())return null
-            val entry=entries.firstOrNull{it.id==id&&now>=it.time&&now-it.time<24L*60*60*1000} ?: continue
-            if(entry.update){
-                val code=entry.id.removePrefix("update_").toLongOrNull()?:continue
-                if(!UpdateNoticeContract.newer(code,BuildConfig.VERSION_CODE.toLong()))continue
-            }
-            return entry
-        }
-        return null
+        val entries=read(c).associateBy{it.id}
+        val ids=pendingIds(c);val valid=ids.filter{id->entries[id]?.let{eligible(c,it,now)}==true}
+        if(valid!=ids&&queueEdit(c,valid).commit())changes.value++
+        // Preserve ordinary FIFO and prioritize verified updates only when no dialog is open.
+        return valid.mapNotNull(entries::get).firstOrNull{it.update}?:valid.firstOrNull()?.let(entries::get)
     }
-    @Synchronized fun dismissPendingUpdate(c:Context,code:Long){
-        if(prefs(c).getString("pending_update_popup",null)=="update_"+code&&prefs(c).edit().remove("pending_update_popup").commit())changes.value++
+    @Synchronized fun isPending(c:Context,id:String)=id in pendingIds(c)&&read(c).any{it.id==id&&eligible(c,it,System.currentTimeMillis())}
+    @Synchronized fun acknowledgePopup(c:Context,id:String){
+        val ids=pendingIds(c)
+        if(id in ids&&queueEdit(c,ids.filterNot{it==id}).commit())changes.value++
     }
+    @Synchronized fun dismissPendingUpdate(c:Context,code:Long){acknowledgePopup(c,"update_"+code)}
     @Synchronized fun clearPendingPopup(c:Context){
-        val p=prefs(c)
-        if((p.contains("pending_popup")||p.contains("pending_update_popup"))&&p.edit().remove("pending_popup").remove("pending_update_popup").commit())changes.value++
+        if(pendingIds(c).isNotEmpty()&&queueEdit(c,emptyList()).commit())changes.value++
     }
-    @Synchronized fun clear(c:Context){if(prefs(c).edit().remove("items").remove("pending_popup").remove("pending_update_popup").commit())changes.value++}
+    @Synchronized fun clear(c:Context){if(queueEdit(c,emptyList(),prefs(c).edit().remove("items")).commit())changes.value++}
 
 }
 @Composable internal fun CashInboxScreen(session:CashUpdateSession){
     val c=LocalContext.current
     val revision by CashNoticeInbox.revision.collectAsState()
     val entries=remember(revision){CashNoticeInbox.read(c)}
-    LaunchedEffect(revision){CashNoticeInbox.clearPendingPopup(c)}
     if(entries.isEmpty())Text("لا توجد إشعارات")
     else {
         var confirm by remember{mutableStateOf(false)}
