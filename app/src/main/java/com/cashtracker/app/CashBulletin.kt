@@ -2,9 +2,16 @@ package com.cashtracker.app
 
 import android.content.Context
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,18 +83,48 @@ internal class CashBulletinClient(context:Context){
         }
     }
     current?.let{display->
-        val bulletin=display.bulletin
-        OutlinedCard(Modifier.fillMaxWidth()){
-            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                Text("إعلان من CashTracker"+if(display.cached)" · آخر نسخة محفوظة" else "",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
-                Text(bulletin.title,style=MaterialTheme.typography.titleMedium)
-                var expanded by remember(bulletin.revision){mutableStateOf(false)}
-                Text(bulletin.body,maxLines=if(expanded)Int.MAX_VALUE else 4,overflow=TextOverflow.Ellipsis)
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
-                    if(bulletin.body.length>120)TextButton(onClick={expanded=!expanded}){Text(if(expanded)"عرض أقل" else "المزيد")}
-                    TextButton(onClick={client.dismiss(bulletin.revision);current=null}){Text("إغلاق")}
+        CashBulletinCard(display.bulletin,display.cached){
+            client.dismiss(display.bulletin.revision)
+            current=null
+        }
+    }
+}
+
+/** A short notice never displaces the dashboard's primary actions. Long notices open on demand. */
+@Composable internal fun CashBulletinCard(bulletin:CashBulletin,cached:Boolean,onDismiss:()->Unit){
+    var details by remember(bulletin.revision){mutableStateOf(false)}
+    var titleOverflow by remember(bulletin.revision){mutableStateOf(false)}
+    var bodyOverflow by remember(bulletin.revision){mutableStateOf(false)}
+    OutlinedCard(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),
+        colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface)){
+        Row(Modifier.fillMaxWidth().padding(start=10.dp,end=4.dp,top=7.dp,bottom=7.dp),
+            horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+            Surface(shape=RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.primaryContainer){
+                Box(Modifier.size(36.dp),contentAlignment=Alignment.Center){
+                    Icon(painterResource(R.drawable.ct_notification),contentDescription="إعلان",
+                        modifier=Modifier.size(20.dp),tint=MaterialTheme.colorScheme.onPrimaryContainer)
                 }
+            }
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                Text(bulletin.title,style=MaterialTheme.typography.titleSmall,maxLines=1,
+                    overflow=TextOverflow.Ellipsis,onTextLayout={titleOverflow=it.hasVisualOverflow})
+                Text(bulletin.body,style=MaterialTheme.typography.bodySmall,maxLines=2,
+                    overflow=TextOverflow.Ellipsis,onTextLayout={bodyOverflow=it.hasVisualOverflow},
+                    color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if(cached)Text("آخر نسخة محفوظة",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if(titleOverflow||bodyOverflow)TextButton(onClick={details=true},
+                    contentPadding=PaddingValues(0.dp)){Text("عرض التفاصيل",style=MaterialTheme.typography.labelMedium)}
+            }
+            IconButton(onClick=onDismiss,modifier=Modifier.semantics{contentDescription="إغلاق الإعلان"}){
+                Text("×",style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
+    if(details)AlertDialog(onDismissRequest={details=false},
+        title={Text(bulletin.title)},
+        text={Column(Modifier.heightIn(max=380.dp).verticalScroll(rememberScrollState())){
+            Text(bulletin.body,style=MaterialTheme.typography.bodyMedium)
+        }},
+        confirmButton={TextButton(onClick={details=false}){Text("تم")}},
+        dismissButton={TextButton(onClick={details=false;onDismiss()}){Text("إخفاء الإعلان")}})
 }
