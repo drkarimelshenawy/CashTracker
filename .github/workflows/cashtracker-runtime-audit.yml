@@ -39,9 +39,9 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: |
-            gradle :app:connectedDebugAndroidTest --stacktrace --info || { mkdir -p audit-output; for kind in welcome account representative print internal-notice internal-update bulletin-short bulletin-long payment-status; do adb exec-out run-as com.cashtracker.app cat files/audit-$kind.png > audit-output/$kind.png 2>/dev/null || rm -f audit-output/$kind.png; done; exit 1; }
+            gradle :app:connectedDebugAndroidTest --stacktrace --info || { mkdir -p audit-output; for kind in welcome account representative print internal-notice internal-update bulletin-short bulletin-long payment-status invoice-attachment; do adb exec-out run-as com.cashtracker.app cat files/audit-$kind.png > audit-output/$kind.png 2>/dev/null || rm -f audit-output/$kind.png; done; exit 1; }
             mkdir -p audit-output
-            for kind in welcome account representative print internal-notice internal-update bulletin-short bulletin-long payment-status; do adb exec-out run-as com.cashtracker.app cat files/audit-$kind.png > audit-output/$kind.png; done
+            for kind in welcome account representative print internal-notice internal-update bulletin-short bulletin-long payment-status invoice-attachment; do adb exec-out run-as com.cashtracker.app cat files/audit-$kind.png > audit-output/$kind.png; done
       - uses: actions/upload-artifact@v4
         if: always()
         continue-on-error: true
