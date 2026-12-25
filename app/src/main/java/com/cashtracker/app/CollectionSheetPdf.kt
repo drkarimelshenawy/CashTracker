@@ -11,7 +11,8 @@ object CollectionSheetPdf {
     const val ROWS = 20
     fun write(sheet: CollectionSheet, output: OutputStream, logo: Bitmap? = null, receipts: List<Pair<String, File>> = emptyList()) {
         val pages = sheet.pages(ROWS)
-        PdfDocument().use { doc ->
+        val doc = PdfDocument()
+        try {
             pages.forEachIndexed { index, rows ->
                 val page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, index + 1).create())
                 val c = page.canvas
@@ -56,9 +57,9 @@ object CollectionSheetPdf {
                         line(xs.first(),y,xs.last(),y); p.pathEffect = null
                     }
                     val invoice = rows.getOrNull(r)
-                    val values = if(invoice == null) listOf("","","","","",(r+1).toString()) else listOf(
-                        invoice.statusArabic + if(invoice.notes.isBlank()) "" else " - "+invoice.notes,
-                        invoice.paid.toPlainString(),invoice.amount.toPlainString(),invoice.number,invoice.customer.name,(r+1).toString())
+                    val values = if(invoice == null) listOf("","","","","","") else listOf(
+                        invoice.notes,
+                        invoice.paid.toPlainString(),invoice.amount.toPlainString(),invoice.number,invoice.customer.name,(index*ROWS+r+1).toString())
                     values.forEachIndexed { i,v -> text(v,xs[i]+.5f,y,xs[i+1]-xs[i]-1f,rowHeight) }
                 }
                 line(xs.first(),bottom,xs.last(),bottom)
@@ -91,6 +92,6 @@ object CollectionSheetPdf {
                 }
             }
             doc.writeTo(output)
-        }
+        } finally { doc.close() }
     }
 }
