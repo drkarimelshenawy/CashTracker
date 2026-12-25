@@ -54,6 +54,18 @@ private fun CollectionEditor() {
     var error by remember { mutableStateOf("") }
     val invoices = remember { mutableStateListOf<Invoice>() }
     val sheet = CollectionSheet(id = sheetId, number = sheetNumber, agentCode = code, agentName = agent, date = date, invoices = invoices.toList())
+    val receiptStore = remember(context) { ReceiptStore(context) }
+    var receiptPayment by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var receiptRevision by remember { mutableIntStateOf(0) }
+    val pickReceipt = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val paymentId = receiptPayment
+        if (uri != null && paymentId != null) {
+            runCatching { receiptStore.add(paymentId, uri) }
+                .onSuccess { receiptRevision++; notice = "تم حفظ الإيصال" }
+                .onFailure { notice = "تعذر حفظ الإيصال" }
+        }
+        receiptPayment = null
+    }
     var exportSheet by remember { mutableStateOf<CollectionSheet?>(null) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         val snapshot = exportSheet
@@ -113,6 +125,17 @@ private fun CollectionEditor() {
                     Text(invoice.customer.name + " — " + invoice.number)
                     Text("القيمة: " + invoice.amount.toPlainString() + " | السداد: " + invoice.paid.toPlainString())
                     Text(invoice.statusArabic)
+                    invoice.payments.filter { it.method == PaymentMethod.FAWRY }.forEach { payment ->
+                        val receipts = remember(payment.id, receiptRevision) { receiptStore.list(payment.id) }
+                        Text("إيصالات فوري: " + receipts.size)
+                        TextButton(onClick = {
+                            runCatching { store.save(sheet) }.onSuccess {
+                                savedIds = store.ids()
+                                receiptPayment = payment.id
+                                pickReceipt.launch(arrayOf("image/jpeg","image/png","image/webp","application/pdf"))
+                            }.onFailure { notice = "تعذر حفظ الكشف قبل إرفاق الإيصال" }
+                        }) { Text("إرفاق إيصال فوري") }
+                    }
                     TextButton(onClick = { invoices.remove(invoice) }) { Text("حذف") }
                 }
             }
