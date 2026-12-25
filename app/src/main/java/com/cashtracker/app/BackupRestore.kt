@@ -12,6 +12,8 @@ object BackupRestore {
         val stage = File.createTempFile("restore-", ".stage", context.cacheDir)
         check(stage.delete() && stage.mkdir())
         val installed = mutableListOf<File>()
+        var previousDraft: ByteArray? = null
+        var draftReplaced = false
         try {
             val seen = mutableSetOf<String>()
             var total = 0L
@@ -46,28 +48,48 @@ object BackupRestore {
                 val name = file.relativeTo(stage).invariantSeparatorsPath
                 when {
                     name.startsWith("collections/") -> require(CollectionStore.decode(JSONObject(file.readText())).id + ".json" == file.name)
-                    name == "active-draft.json" -> CollectionStore.decode(JSONObject(file.readText()).getJSONObject("sheet"))
+                    name == "active-draft.json" -> {
+                        val j = JSONObject(file.readText())
+                        CollectionStore.decode(j.getJSONObject("sheet"))
+                        listOf("customer","invoice","amount","paid","method","reference").forEach { j.getString(it) }
+                    }
                     name == "customers.json" -> {
                         val a = JSONArray(file.readText())
                         for(i in 0 until a.length()) { val j = a.getJSONObject(i); j.getString("id"); j.getString("name"); j.getString("code") }
                     }
                 }
                 val dest = File(context.filesDir,name)
-                require(!dest.exists() || dest.readBytes().contentEquals(file.readBytes())) { "Existing data differs" }
+                if (name == "active-draft.json" && dest.exists() && !dest.readBytes().contentEquals(file.readBytes())) {
+                    val current = JSONObject(dest.readText())
+                    val sheet = CollectionStore.decode(current.getJSONObject("sheet"))
+                    require(sheet.invoices.isEmpty() && listOf("customer","invoice","amount","paid","reference").all { current.getString(it).isBlank() }) { "Current draft contains unsaved data" }
+                    previousDraft = dest.readBytes()
+                } else require(!dest.exists() || dest.readBytes().contentEquals(file.readBytes())) { "Existing data differs" }
                 require(!File(dest.path+".bak").exists() && !File(dest.path+".new").exists())
             }
             files.forEach { file ->
                 val dest = File(context.filesDir,file.relativeTo(stage).invariantSeparatorsPath)
-                if(!dest.exists()) {
+                if (dest.name == "active-draft.json" && previousDraft != null) {
+                    val atomic = android.util.AtomicFile(dest)
+                    val stream = atomic.startWrite()
+                    try { stream.write(file.readBytes()); atomic.finishWrite(stream); draftReplaced = true }
+                    catch(e: Exception) { atomic.failWrite(stream); throw e }
+                } else if(!dest.exists()) {
                     dest.parentFile?.mkdirs()
                     check(dest.createNewFile())
                     installed.add(dest)
                     file.inputStream().use { i -> dest.outputStream().use { i.copyTo(it) } }
                 }
             }
-            return installed.size
+            return installed.size + if (draftReplaced) 1 else 0
         } catch(e: Exception) {
             installed.forEach { it.delete() }
+            if (draftReplaced) {
+                val atomic = android.util.AtomicFile(File(context.filesDir,"active-draft.json"))
+                val stream = atomic.startWrite()
+                try { stream.write(checkNotNull(previousDraft)); atomic.finishWrite(stream) }
+                catch(rollback: Exception) { atomic.failWrite(stream); e.addSuppressed(rollback) }
+            }
             throw e
         } finally { stage.deleteRecursively() }
     }
