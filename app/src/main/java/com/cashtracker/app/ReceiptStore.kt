@@ -4,10 +4,11 @@ import android.net.Uri
 import java.io.File
 import java.security.MessageDigest
 
-class ReceiptStore(private val context: Context, private val invoicePhotos:Boolean = false) {
+class ReceiptStore(private val context: Context, private val invoicePhotos:Boolean = false, private val staged:Boolean = false) {
+    init { require(!staged || invoicePhotos) }
     private fun directory(paymentId: String): File {
         require(paymentId.matches(Regex("[a-zA-Z0-9-]{1,80}")))
-        return File(context.filesDir, (if(invoicePhotos)"invoice-photos" else "receipts")+"/$paymentId").apply { mkdirs() }
+        return File(context.filesDir, (if(staged)"pending-invoice-photos" else if(invoicePhotos)"invoice-photos" else "receipts")+"/$paymentId").apply { mkdirs() }
     }
     fun list(paymentId: String): List<File> = directory(paymentId).listFiles().orEmpty().filter { it.isFile && !it.name.endsWith(".tmp") }.sortedBy { it.name }
     @Synchronized fun add(paymentId: String, uri: Uri): File = synchronized(CashDataLock.lock) {
@@ -37,13 +38,33 @@ class ReceiptStore(private val context: Context, private val invoicePhotos:Boole
             val hash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
             val target = File(dir,"$hash.$ext")
             if (!target.exists()) check(tmp.renameTo(target))
-            runCatching{CashSyncPrefs.queue(context)}
+            if(!staged)runCatching{CashSyncPrefs.queue(context)}
             return@synchronized target
         } finally { tmp.delete() }
     }
     @Synchronized fun remove(ownerId:String,file:File)=synchronized(CashDataLock.lock){
         val dir=directory(ownerId).canonicalFile
         require(file.canonicalFile.parentFile==dir && file in list(ownerId))
-        check(file.delete());runCatching{CashSyncPrefs.queue(context)}
+        check(file.delete());if(!staged)runCatching{CashSyncPrefs.queue(context)}
+    }
+    /** Move only this draft's verified images to the new invoice ID; never save a collection early. */
+    @Synchronized fun promote(ownerId:String,invoiceId:String):Boolean=synchronized(CashDataLock.lock){
+        require(staged&&invoicePhotos&&invoiceId.matches(Regex("[a-zA-Z0-9-]{1,80}")))
+        val source=directory(ownerId)
+        if(list(ownerId).isEmpty())return@synchronized false
+        val parent=File(context.filesDir,"invoice-photos").apply{mkdirs()}
+        val target=File(parent,invoiceId)
+        require(!target.exists() || (target.isDirectory&&target.listFiles().orEmpty().isEmpty()&&target.delete()))
+        check(source.renameTo(target))
+        true
+    }
+    @Synchronized fun undoPromote(ownerId:String,invoiceId:String)=synchronized(CashDataLock.lock){
+        require(staged&&invoicePhotos&&invoiceId.matches(Regex("[a-zA-Z0-9-]{1,80}")))
+        val source=File(context.filesDir,"invoice-photos/$invoiceId")
+        if(source.exists()){
+            val target=directory(ownerId)
+            require(target.listFiles().orEmpty().isEmpty()&&target.delete())
+            check(source.renameTo(target))
+        }
     }
 }
