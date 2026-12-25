@@ -38,22 +38,29 @@ private fun CollectionEditor() {
     val store = remember(context) { CollectionStore(context) }
     val customerStore = remember(context) { CustomerStore(context) }
     var customers by remember { mutableStateOf(runCatching { customerStore.read() }.getOrDefault(emptyList())) }
-    var sheetId by remember { mutableStateOf(UUID.randomUUID().toString()) }
-    var sheetNumber by remember { mutableStateOf("") }
-    var date by remember { mutableStateOf(LocalDate.now()) }
+    val draftStore = remember(context) { DraftStore(context) }
+    val restored = remember { runCatching { draftStore.read() } }
+    val initial = restored.getOrNull()
+    var sheetId by remember { mutableStateOf(initial?.sheet?.id ?: UUID.randomUUID().toString()) }
+    var sheetNumber by remember { mutableStateOf(initial?.sheet?.number ?: "") }
+    var date by remember { mutableStateOf(initial?.sheet?.date ?: LocalDate.now()) }
     var savedIds by remember { mutableStateOf(store.ids()) }
-    var notice by remember { mutableStateOf("") }
-    var agent by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    var customer by remember { mutableStateOf("") }
-    var number by remember { mutableStateOf("") }
-    var amount by remember { mutableStateOf("") }
-    var method by remember { mutableStateOf(PaymentMethod.CASH) }
-    var reference by remember { mutableStateOf("") }
-    var paid by remember { mutableStateOf("") }
+    var notice by remember { mutableStateOf(if(restored.isFailure) "تعذر استعادة المسودة؛ لن يتم استبدالها تلقائياً" else "") }
+    var agent by remember { mutableStateOf(initial?.sheet?.agentName ?: "") }
+    var code by remember { mutableStateOf(initial?.sheet?.agentCode ?: "") }
+    var customer by remember { mutableStateOf(initial?.customer ?: "") }
+    var number by remember { mutableStateOf(initial?.invoice ?: "") }
+    var amount by remember { mutableStateOf(initial?.amount ?: "") }
+    var method by remember { mutableStateOf(initial?.method?.let { runCatching { PaymentMethod.valueOf(it) }.getOrNull() } ?: PaymentMethod.CASH) }
+    var reference by remember { mutableStateOf(initial?.reference ?: "") }
+    var paid by remember { mutableStateOf(initial?.paid ?: "") }
     var error by remember { mutableStateOf("") }
-    val invoices = remember { mutableStateListOf<Invoice>() }
+    val invoices = remember { mutableStateListOf<Invoice>().apply { addAll(initial?.sheet?.invoices.orEmpty()) } }
     val sheet = CollectionSheet(id = sheetId, number = sheetNumber, agentCode = code, agentName = agent, date = date, invoices = invoices.toList())
+    val draft = CollectionDraft(sheet,customer,number,amount,paid,method.name,reference)
+    LaunchedEffect(draft) {
+        if (restored.isSuccess) runCatching { draftStore.save(draft) }.onFailure { notice = "تعذر حفظ المسودة" }
+    }
     val receiptStore = remember(context) { ReceiptStore(context) }
     var receiptPayment by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var receiptRevision by remember { mutableIntStateOf(0) }
@@ -154,13 +161,20 @@ private fun CollectionEditor() {
             export.launch("CashTracker-" + sheet.date + ".pdf")
         }, enabled = invoices.isNotEmpty() && agent.isNotBlank() && code.isNotBlank()) { Text("تصدير كشف A4") }
         Text(notice)
+        OutlinedButton(onClick = {
+            runCatching { store.save(sheet) }.onSuccess {
+                savedIds = store.ids(); sheetId = UUID.randomUUID().toString(); sheetNumber = ""; date = LocalDate.now()
+                invoices.clear(); customer = ""; number = ""; amount = ""; paid = ""; reference = ""
+                notice = "تم حفظ الكشف السابق وفتح كشف جديد"
+            }.onFailure { notice = "تعذر حفظ الكشف السابق" }
+        }) { Text("حفظ وفتح كشف جديد") }
         Text("الكشوف المحفوظة")
         savedIds.forEach { id ->
             TextButton(onClick = {
-                runCatching { store.read(id) }.onSuccess { old ->
+                runCatching { store.save(sheet); store.read(id) }.onSuccess { old ->
                     sheetId = old.id; sheetNumber = old.number; date = old.date
                     agent = old.agentName; code = old.agentCode
-                    invoices.clear(); invoices.addAll(old.invoices); notice = "تم فتح الكشف"
+                    invoices.clear(); invoices.addAll(old.invoices); customer = ""; number = ""; amount = ""; paid = ""; reference = ""; notice = "تم فتح الكشف"
                 }.onFailure { notice = "تعذر قراءة الكشف" }
             }) { Text(runCatching { store.read(id).let { it.date.toString() + " — " + it.number + " — " + it.agentName } }.getOrDefault(id)) }
         }
