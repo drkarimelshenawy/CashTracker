@@ -1,6 +1,8 @@
 package com.cashtracker.app
 
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import java.util.UUID
 import androidx.activity.ComponentActivity
@@ -48,6 +50,17 @@ private fun CollectionEditor() {
     var error by remember { mutableStateOf("") }
     val invoices = remember { mutableStateListOf<Invoice>() }
     val sheet = CollectionSheet(id = sheetId, number = sheetNumber, agentCode = code, agentName = agent, date = date, invoices = invoices.toList())
+    var exportSheet by remember { mutableStateOf<CollectionSheet?>(null) }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val snapshot = exportSheet
+        if (uri != null && snapshot != null) {
+            runCatching {
+                val bytes = java.io.ByteArrayOutputStream().also { CollectionSheetPdf.write(snapshot, it) }.toByteArray()
+                requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+            }.onSuccess { notice = "تم تصدير PDF" }.onFailure { notice = "تعذر تصدير PDF، راجع طول البيانات" }
+        }
+        exportSheet = null
+    }
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("CashTracker", style = MaterialTheme.typography.headlineMedium)
         Text("كشف تحصيل جديد")
@@ -92,6 +105,10 @@ private fun CollectionEditor() {
                 .onSuccess { savedIds = store.ids(); notice = "تم حفظ الكشف" }
                 .onFailure { notice = "تعذر الحفظ، راجع البيانات" }
         }) { Text("حفظ الكشف") }
+        OutlinedButton(onClick = {
+            exportSheet = sheet
+            export.launch("CashTracker-" + sheet.date + ".pdf")
+        }, enabled = invoices.isNotEmpty() && agent.isNotBlank() && code.isNotBlank()) { Text("تصدير كشف A4") }
         Text(notice)
         Text("الكشوف المحفوظة")
         savedIds.forEach { id ->
