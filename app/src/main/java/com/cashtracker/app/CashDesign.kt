@@ -134,6 +134,31 @@ internal fun cashTypography():Typography{
     }
 }
 
+/** One accessible, direction-aware back affordance used throughout CashTracker. */
+@Composable internal fun CashBackButton(onBack:()->Unit,enabled:Boolean=true){
+    FilledTonalIconButton(
+        onClick=onBack,enabled=enabled,modifier=Modifier.size(48.dp),
+        shape=RoundedCornerShape(14.dp),
+        colors=IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor=MaterialTheme.colorScheme.primaryContainer,
+            contentColor=MaterialTheme.colorScheme.onPrimaryContainer)
+    ){Icon(painterResource(R.drawable.ct_back),contentDescription="رجوع",modifier=Modifier.size(24.dp))}
+}
+@Composable internal fun CashSubpageHeader(title:String,subtitle:String,onBack:()->Unit,enabled:Boolean=true){
+    Surface(color=MaterialTheme.colorScheme.surface,modifier=Modifier.fillMaxWidth()){
+        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),
+            horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
+            CashBackButton(onBack,enabled)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                Text(title,style=MaterialTheme.typography.titleMedium)
+                if(subtitle.isNotBlank())Text(subtitle,style=MaterialTheme.typography.bodySmall,
+                    color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    CashDivider()
+}
+
 /** Keep the English identity physically left and the theme control right.
  * Measure the actual wordmark before allocating space to the agent card.
  * On compact or large-font screens the name moves onto its own line instead of disappearing. */

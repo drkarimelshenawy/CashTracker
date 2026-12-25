@@ -235,12 +235,12 @@ internal object CashOnboardingPrefs {
         Column(Modifier.widthIn(max=480.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical=20.dp),
             verticalArrangement=Arrangement.spacedBy(16.dp)){
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                if(step>0)CashBackButton({go(step-1)},enabled=!busy)
                 Image(painterResource(R.drawable.ct_mark),null,Modifier.size(48.dp))
                 Column(Modifier.weight(1f)){
                     Text("CashTracker",style=MaterialTheme.typography.titleLarge)
                     Text("إعداد لمرة واحدة · ${step+1} من 3",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if(step>0)TextButton(enabled=!busy,onClick={go(step-1)}){Text("رجوع")}
             }
             LinearProgressIndicator(progress={(step+1)/3f},modifier=Modifier.fillMaxWidth())
             Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),

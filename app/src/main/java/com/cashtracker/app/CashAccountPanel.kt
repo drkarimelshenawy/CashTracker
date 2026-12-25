@@ -46,7 +46,6 @@ import kotlinx.coroutines.delay
             finally{busy=false;registryConsent=false}
         }
     }
-    PageHeading("الحساب الشخصي","حساب Google مستقل عن بيانات المندوب")
     FormGroup("حساب Google"){
         val a=account
         if(AppCoreInstallation.configured()){
@@ -118,7 +117,6 @@ import kotlinx.coroutines.delay
         }
     }
     LaunchedEffect(Unit){while(true){refresh();delay(1500)}}
-    PageHeading("التخزين والمزامنة","تعمل سجلات التحصيل دون إنترنت")
     FormGroup("التخزين السحابي"){
         if(a==null){Text("سجّل الدخول أولًا لربط Google Drive");Button(onClick=onAccount,modifier=Modifier.fillMaxWidth()){Text("فتح الحساب")}}
         else {

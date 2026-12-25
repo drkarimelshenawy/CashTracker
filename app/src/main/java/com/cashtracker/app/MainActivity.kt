@@ -557,17 +557,77 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     fun requestPrint(target:CollectionSheet){
         includeReceipts=false;printTarget=target;showPrintOptions=true
     }
+
+    fun pdfReceipts(target:CollectionSheet,include:Boolean):List<Pair<String,File>> =
+        if(include)target.invoices.flatMap{invoice->invoice.payments.flatMap{payment->
+            receiptStore.list(payment.id).map{file->(invoice.customer.name+" — "+invoice.number+" — "+payment.reference) to file}
+        }} else emptyList()
+    data class DrivePdfRequest(val target:CollectionSheet,val receipts:Boolean,val account:GoogleAccountSession.Account)
+    var drivePdfRequest by remember{mutableStateOf<DrivePdfRequest?>(null)}
+    fun failDrivePdf(message:String){drivePdfRequest=null;cloudBusy=false;notice=message}
+    fun runDrivePdf(token:String){
+        val request=drivePdfRequest?:run{failDrivePdf("انتهت جلسة التصدير. اختر الكشف مرة أخرى.");return}
+        if(GoogleAccountSession.current(context)?.uid!=request.account.uid){
+            failDrivePdf("تم تغيير حساب Google؛ أعد اختيار الكشف.");return
+        }
+        Thread{
+            val result=runCatching{
+                val drive=DriveBackupStore(token)
+                drive.verifyAccount(request.account.email)
+                require(GoogleAccountSession.current(context)?.uid==request.account.uid)
+                val temporary=File.createTempFile("cash-pdf-", ".pdf",context.cacheDir)
+                try{
+                    temporary.outputStream().use{out->CollectionSheetPdf.write(context,request.target,out,pdfReceipts(request.target,request.receipts))}
+                    require(GoogleAccountSession.current(context)?.uid==request.account.uid)
+                    drive.uploadPdf(temporary,CashPdfExportPolicy.fileName(request.target.number,request.target.date.toString()))
+                }finally{temporary.delete()}
+            }
+            activity.runOnUiThread{
+                if(!activity.isDestroyed){
+                    drivePdfRequest=null;cloudBusy=false
+                    if(result.isSuccess){
+                        notice=""
+                        android.widget.Toast.makeText(context,"تم حفظ PDF في Google Drive · CashTracker PDF",android.widget.Toast.LENGTH_LONG).show()
+                    }else notice="تعذر رفع PDF إلى Google Drive. تحقق من الحساب والاتصال وحاول مرة أخرى."
+                }
+            }
+        }.start()
+    }
+    val pdfDriveConsent=rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()){result->
+        if(result.resultCode==android.app.Activity.RESULT_OK)
+            runCatching{driveSession.complete(result.data)}.onSuccess{runDrivePdf(it)}
+                .onFailure{failDrivePdf("تعذر تفويض Google Drive")}
+        else failDrivePdf("تم إلغاء رفع PDF")
+    }
+    fun startDrivePdf(target:CollectionSheet,receipts:Boolean){
+        val expected=GoogleAccountSession.current(context)?:run{notice="سجّل الدخول بحساب Google أولًا";return}
+        if(cloudBusy)return
+        drivePdfRequest=DrivePdfRequest(target,receipts,expected)
+        showPrintOptions=false;cloudBusy=true;notice=""
+        runCatching{
+            driveSession.authorize(::runDrivePdf,{pending->
+                runCatching{pdfDriveConsent.launch(androidx.activity.result.IntentSenderRequest.Builder(pending.intentSender).build())}
+                    .onFailure{failDrivePdf("تعذر فتح تفويض Google Drive")}
+            },{failDrivePdf("تعذر الاتصال بحساب Google")})
+        }.onFailure{failDrivePdf("تعذر بدء رفع PDF")}
+    }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         val snapshot = exportSheet
         if (uri != null && snapshot != null) {
             runCatching {
-                val bytes = java.io.ByteArrayOutputStream().also { CollectionSheetPdf.write(context, snapshot, it, receipts = if (exportIncludeReceipts) snapshot.invoices.flatMap { invoice -> invoice.payments.flatMap { payment -> receiptStore.list(payment.id).map { file -> (invoice.customer.name + " — " + invoice.number + " — " + payment.reference) to file } } } else emptyList()) }.toByteArray()
+                val bytes = java.io.ByteArrayOutputStream().also { CollectionSheetPdf.write(context, snapshot, it, receipts = pdfReceipts(snapshot,exportIncludeReceipts)) }.toByteArray()
                 requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
             }.onSuccess { notice = "تم تصدير PDF" }.onFailure { notice = "تعذر تصدير PDF، راجع طول البيانات" }
         }
         exportSheet = null
     }
     var section by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(if(defaultAgent.isBlank() || defaultCode.isBlank()) 8 else 3) }
+    var editorReturn by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(3) }
+    fun enterEditor(){
+        if(section!=0)editorReturn=CashNavigationPolicy.editorOrigin(section)
+        section=0
+    }
+
     LaunchedEffect(incoming,cloudBusy){
         if(incoming==null||cloudBusy)return@LaunchedEffect
         val expected=UpdateNoticeCenter.tapCode(context,incoming)
@@ -607,7 +667,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             if(missingHeader||code.isBlank())code=previous.agentCode
             if(missingHeader)date=previous.date
             // Retain legitimate draft edits and any unfinished invoice on the same sheet.
-            historyCustomer=null;notice="";editorStartsWithRecords=true;recordsOnly=true;section=0;numberPicker=false
+            historyCustomer=null;notice="";editorStartsWithRecords=true;recordsOnly=true;enterEditor();numberPicker=false
             return
         }
         if(hasPendingInvoice()){notice="أكمل الفاتورة الحالية قبل فتح كشف آخر";return}
@@ -619,7 +679,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             agent=old.agentName;code=old.agentCode
             invoices.clear();invoices.addAll(old.invoices)
             customer="";number="";amount="";paid="";reference="";notes="";error="";method=PaymentMethod.CASH
-            historyCustomer=null;notice="";editorStartsWithRecords=true;recordsOnly=true;section=0;numberPicker=false
+            historyCustomer=null;notice="";editorStartsWithRecords=true;recordsOnly=true;enterEditor();numberPicker=false
         }.onFailure { notice="تعذر حفظ الكشف الحالي؛ راجع رقمه قبل الانتقال" }
     }
     fun startNewSheet(requested:String?=null) {
@@ -635,7 +695,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             savedIds=store.ids();sheetId=UUID.randomUUID().toString();sheetNumber=chosen;date=LocalDate.now()
             agent=defaultAgent;code=defaultCode;invoices.clear()
             customer="";number="";amount="";paid="";reference="";notes="";error="";method=PaymentMethod.CASH
-            notice="";editorStartsWithRecords=false;recordsOnly=false;section=0;numberPicker=false
+            notice="";editorStartsWithRecords=false;recordsOnly=false;enterEditor();numberPicker=false
         }.onFailure{notice=if(it is DuplicateCollectionNumberException)"رقم الكشف موجود؛ اختر الكشف من القائمة" else "تعذر حفظ الكشف السابق أو اقتراح رقم جديد"}
     }
     fun chooseNewNumber(chosen:String){
@@ -678,7 +738,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     }
     fun openCollectionEntry(){
         if(defaultAgent.isBlank()||defaultCode.isBlank()){section=8;return}
-        editorStartsWithRecords=false;recordsOnly=false;historyCustomer=null;notice="";section=0
+        editorStartsWithRecords=false;recordsOnly=false;historyCustomer=null;notice="";enterEditor()
     }
     val printable=invoices.isNotEmpty()&&agent.isNotBlank()&&code.isNotBlank()&&sheetNumber.isNotBlank()&&!hasPendingInvoice()
     var showPrintPicker by remember{mutableStateOf(false)}
@@ -725,34 +785,77 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     val selectedPrintSheet=printTarget ?: sheet
     val selectedPrintable=selectedPrintSheet.invoices.isNotEmpty()&&selectedPrintSheet.agentName.isNotBlank()&&selectedPrintSheet.agentCode.isNotBlank()
     if(showPrintOptions)AlertDialog(onDismissRequest={showPrintOptions=false},title={Text("تصدير وطباعة الكشف")},
-        text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+        text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("كشف "+selectedPrintSheet.number.ifBlank{"بدون رقم"}+" · A4",style=MaterialTheme.typography.titleSmall)
             Text(selectedPrintSheet.date.toString()+" · "+selectedPrintSheet.invoices.size+" فاتورة",style=MaterialTheme.typography.bodyMedium)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Checkbox(checked=includeReceipts,onCheckedChange={includeReceipts=it})
                 Text("إضافة الإيصالات إلى ملف PDF",Modifier.weight(1f))
             }
-            Text("الطباعة تفتح معاينة Android قبل إرسال الورقة للطابعة.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Button(enabled=selectedPrintable&&!cloudBusy,onClick={
+                showPrintOptions=false
+                runCatching{CollectionPrint.start(context,selectedPrintSheet,pdfReceipts(selectedPrintSheet,includeReceipts))}
+                    .onFailure{notice="تعذر تجهيز الكشف للطباعة"}
+            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("معاينة وطباعة")}
+            OutlinedButton(enabled=selectedPrintable&&!cloudBusy,onClick={
+                exportSheet=selectedPrintSheet;exportIncludeReceipts=includeReceipts;showPrintOptions=false
+                runCatching{export.launch(CashPdfExportPolicy.fileName(selectedPrintSheet.number,selectedPrintSheet.date.toString()))}
+                    .onFailure{exportSheet=null;notice="تعذر فتح مكان حفظ PDF"}
+            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("حفظ PDF على الجهاز")}
+            OutlinedButton(enabled=selectedPrintable&&!cloudBusy&&googleAccount!=null,onClick={
+                startDrivePdf(selectedPrintSheet,includeReceipts)
+            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("رفع PDF إلى Google Drive")}
+            Text(if(googleAccount==null)"سجّل الدخول بحساب Google من الحساب الشخصي لتفعيل الرفع."
+                 else "يُحفظ PDF منفصلًا في مجلد CashTracker PDF على "+googleAccount.email+". لن يُستبدل كشف سابق.",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(googleAccount!=null)Text("ملف PDF غير مشفر بكلمة مرور، ويحتوي على البيانات التي اخترتها فقط.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }},
-        confirmButton={TextButton(enabled=selectedPrintable,onClick={
-            showPrintOptions=false
-            runCatching {
-                val attachments=if(includeReceipts) selectedPrintSheet.invoices.flatMap{invoice->invoice.payments.flatMap{payment->receiptStore.list(payment.id).map{file->(invoice.customer.name+" — "+invoice.number+" — "+payment.reference) to file}}} else emptyList()
-                CollectionPrint.start(context,selectedPrintSheet,attachments)
-            }.onFailure{notice="تعذر تجهيز الكشف للطباعة"}
-        }){Text("معاينة وطباعة")}},
-        dismissButton={TextButton(enabled=selectedPrintable,onClick={
-            exportSheet=selectedPrintSheet;exportIncludeReceipts=includeReceipts;showPrintOptions=false
-            export.launch("CashTracker-"+selectedPrintSheet.date+".pdf")
-        }){Text("تصدير PDF")}}
-    )
-    BackHandler(enabled=section!=3 || cloudBusy) {
-        if(!cloudBusy) { if(section==4&&historyCustomer!=null){historyCustomer=null;section=4}else section=if(section in listOf(2,6,8,9,10,11,12))5 else 3 }
+        confirmButton={TextButton(onClick={showPrintOptions=false}){Text("إلغاء")}})
+    var confirmDraftBack by remember{mutableStateOf(false)}
+    fun leaveEditor(){
+        if(restored.isFailure){notice="تعذر قراءة المسودة الحالية؛ لم يتم تعديلها";return}
+        runCatching{draftStore.save(draft)}.onSuccess{
+            section=CashNavigationPolicy.backSection(0,false,editorReturn)
+        }.onFailure{notice="تعذر حفظ المسودة؛ لم يتم إغلاق الكشف"}
+    }
+    fun goBack(){
+        if(cloudBusy)return
+        if(section==0){
+            val changed=hasPendingInvoice()||if(sheetId in savedIds)runCatching{store.read(sheetId)!=sheet}.getOrDefault(true) else invoices.isNotEmpty()
+            if(changed)confirmDraftBack=true else leaveEditor()
+            return
+        }
+        val customerHistory=section==4&&historyCustomer!=null
+        if(customerHistory)historyCustomer=null
+        section=CashNavigationPolicy.backSection(section,customerHistory,editorReturn)
+    }
+    if(confirmDraftBack)AlertDialog(
+        onDismissRequest={confirmDraftBack=false},title={Text("الكشف لم يُحفظ نهائيًا")},
+        text={Text("يمكنك الرجوع مع الاحتفاظ بالمسودة الحالية، أو متابعة التعديل ثم حفظ الكشف.")},
+        confirmButton={TextButton(onClick={confirmDraftBack=false;leaveEditor()}){Text("رجوع مع حفظ المسودة")}},
+        dismissButton={TextButton(onClick={confirmDraftBack=false}){Text("متابعة التعديل")}})
+    BackHandler(enabled=section!=3 || cloudBusy,onBack=::goBack)
+    val subpage=when(section){
+        0->"كشف توريد نقدية" to ""
+        2->"النسخ الاحتياطي" to "حماية واستعادة بيانات التحصيل"
+        4->historyCustomer?.let{it.name to "سجل العميل في الكشوف المحفوظة"}
+        6->"حول التطبيق" to ""
+        8->"بيانات المندوب" to "تُستخدم تلقائيًا عند فتح كشف جديد"
+        9->"التحديثات" to "إدارة إصدارات CashTracker"
+        10->"الإشعارات" to "التحديثات والأخبار المستلمة"
+        11->"الحساب الشخصي" to "حساب Google مستقل عن بيانات المندوب"
+        12->"التخزين والمزامنة" to "تعمل سجلات التحصيل دون إنترنت"
+        else->null
     }
     val keyboardVisible=WindowInsets.ime.getBottom(LocalDensity.current)>0
     val showAddFab=!cloudBusy&&!keyboardVisible&&section in listOf(0,1,3,4,5,7)&&historyCustomer==null
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         CompactCashHeader((if(section==0)agent else defaultAgent).ifBlank { googleAccount?.let{it.name.ifBlank{it.email}} ?: "الحساب" }, toggleAppearance, {if(!cloudBusy)section=11})
+        if(subpage!=null&&CashNavigationPolicy.isSubpage(section,historyCustomer!=null))CashSubpageHeader(subpage.first,subpage.second,::goBack,!cloudBusy)
+        if(cloudBusy&&drivePdfRequest!=null){
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("جارٍ حفظ PDF على Google Drive…",modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),style=MaterialTheme.typography.bodySmall)
+        }
         Box(Modifier.weight(1f).fillMaxWidth()){
         CashNoticePopup(
             eligible=foreground&&section==3&&!cloudBusy&&!keyboardVisible&&!showPrintPicker&&!showPrintOptions&&!updateSession.visible&&incoming==null,
@@ -786,7 +889,6 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         if(section == 4) {
             val selected=historyCustomer
             if(selected!=null){
-                PageHeading(selected.name,"سجل العميل في الكشوف المحفوظة")
                 val read=remember(savedIds,selected.id,syncRevision){runCatching{savedIds.map{store.read(it)}}}
                 if(read.isFailure) Text("تعذر قراءة بعض الكشوف؛ لا يمكن عرض إجمالي موثوق.",color=MaterialTheme.colorScheme.error)
                 else {
@@ -797,8 +899,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                     rows.forEach{(saved,inv)->FormGroup("فاتورة "+inv.number){DetailLine("الكشف",saved.number);DetailLine("التاريخ",saved.date.toString());DetailLine("السداد",inv.paid.toPlainString());DetailLine("الحالة",inv.statusArabic)}}
                     if(rows.isEmpty()) Text("لا توجد فواتير محفوظة لهذا العميل")
                 }
-                Button(onClick={if(customer.isNotBlank() && customer!=selected.name && (number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank())) { notice="أكمل الفاتورة الحالية أولاً" } else { customer=selected.name;historyCustomer=null;section=0 }},modifier=Modifier.fillMaxWidth()){Text("إضافة فاتورة للعميل")}
-                TextButton(onClick={historyCustomer=null}){Text("رجوع")}
+                Button(onClick={if(customer.isNotBlank() && customer!=selected.name && (number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank())) { notice="أكمل الفاتورة الحالية أولاً" } else { customer=selected.name;historyCustomer=null;enterEditor() }},modifier=Modifier.fillMaxWidth()){Text("إضافة فاتورة للعميل")}
             }else{
                 PageHeading("العملاء","دليل العملاء المسجلين")
                 var addingCustomer by remember{mutableStateOf(false)}
@@ -854,7 +955,6 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         if(section == 8){
             var profileName by remember { mutableStateOf(defaultAgent) }
             var profileCode by remember { mutableStateOf(defaultCode) }
-            PageHeading("بيانات المندوب","تُستخدم تلقائيًا عند فتح كشف جديد")
             FormGroup("الملف التعريفي"){
                 OutlinedTextField(profileName,{profileName=it},label={Text("اسم المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true)
                 OutlinedTextField(profileCode,{profileCode=it},label={Text("كود المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true)
@@ -880,10 +980,6 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             CashReports(savedIds,store,onOpen={id->openSavedSheet(id)})
         }
         if(section == 0) {
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-            Text("كشف توريد نقدية",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-            TextButton(onClick={section=3}){Text("رجوع")}
-        }
         var showSheetAgent by remember(sheetId){mutableStateOf(agent.isBlank()||code.isBlank())}
         Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
             Column(Modifier.padding(horizontal=10.dp,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
@@ -1052,7 +1148,6 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             var localBackups by remember{mutableStateOf(CashLocalBackups.list(context))}
             val localScope=rememberCoroutineScope()
             var localBackupBusy by remember{mutableStateOf(false)}
-            PageHeading("النسخ الاحتياطي","حماية واستعادة بيانات التحصيل")
             FormGroup("حماية النسخ الاحتياطية"){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text("تشفير بكلمة مرور (اختياري)",modifier=Modifier.weight(1f))
@@ -1136,8 +1231,6 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                         icon={Icon(painterResource(asset),null,Modifier.size(24.dp))},label={Text(label,maxLines=1,style=MaterialTheme.typography.labelSmall)})
                 }
             }
-        }else if(!cloudBusy){
-            TextButton(onClick={if(section==4&&historyCustomer!=null)historyCustomer=null else section=if(section in listOf(2,6,8,9,10,11,12))5 else 3},modifier=Modifier.fillMaxWidth()){Text("رجوع")}
         }
     }
 }
@@ -1260,7 +1353,7 @@ private fun CashAboutScreen() {
             Text("النسخ الاحتياطي والاستعادة",style=MaterialTheme.typography.titleSmall)
             Text("يمكنك حفظ نسخة احتياطية محليًا أو رفعها إلى Google Drive بموافقتك. التشفير بكلمة مرور اختياري. احتفظ بالنسخ غير المشفرة في مكان خاص، وبكلمة مرور النسخة المشفرة لاستعادتها.")
             Text("ملفات PDF والمشاركة",style=MaterialTheme.typography.titleSmall)
-            Text("راجع بيانات الكشف والإيصالات قبل تصديرها أو طباعتها أو مشاركتها. احتفظ بالملفات في مكان خاص، لأن الملفات المصدرة ليست بالضرورة مشفرة.")
+            Text("راجع بيانات الكشف والإيصالات قبل تصديرها أو طباعتها أو مشاركتها. يمكن حفظ PDF محليًا أو رفعه بموافقتك إلى مجلد CashTracker PDF في حساب Google المختار. هذه الملفات منفصلة عن النسخ الاحتياطية وليست مشفرة بكلمة مرور.")
             Text("الدعم",style=MaterialTheme.typography.titleSmall)
             Text("للاستفسار عن التطبيق أو الخصوصية: AppCore.web@gmail.com")
         }},

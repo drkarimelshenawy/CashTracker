@@ -49,7 +49,6 @@ internal object CashNoticeInbox {
     val revision by CashNoticeInbox.revision.collectAsState()
     val entries=remember(revision){CashNoticeInbox.read(c)}
     LaunchedEffect(revision){CashNoticeInbox.clearPendingPopup(c)}
-    PageHeading("الإشعارات","التحديثات والأخبار المستلمة")
     if(entries.isEmpty())Text("لا توجد إشعارات")
     else {
         var confirm by remember{mutableStateOf(false)}
@@ -67,7 +66,6 @@ internal object CashNoticeInbox {
     var check by remember{mutableStateOf(CashUpdatePreferences.autoCheck(c))}
     var download by remember{mutableStateOf(CashUpdatePreferences.autoDownload(c))}
     var wifi by remember{mutableStateOf(CashUpdatePreferences.wifiOnly(c))}
-    PageHeading("التحديثات","إدارة إصدارات CashTracker")
     FormGroup("الإصدار الحالي"){
         DetailLine("الإصدار",BuildConfig.VERSION_NAME)
         AppCoreUpdatePanel(true,session)
