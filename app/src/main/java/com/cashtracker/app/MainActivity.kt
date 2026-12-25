@@ -17,6 +17,7 @@ import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import java.util.UUID
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -1015,10 +1016,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 customer = saved.name
             }.onFailure { error = "تعذر إضافة العميل، راجع الاسم" }.getOrNull()
         })
-        OutlinedTextField(number, { number = invoiceDigits(it) }, label = { Text("رقم الفاتورة") }, modifier = Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(12.dp),keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
+        OutlinedTextField(number, { number = invoiceDigits(it) }, label = { Text("رقم الفاتورة") }, modifier = Modifier.fillMaxWidth().testTag("collect-invoice"),singleLine=true,shape=RoundedCornerShape(12.dp),keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(amount, { amount = it }, label = { Text("قيمة الفاتورة") }, modifier = Modifier.weight(1f), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), singleLine = true)
-        OutlinedTextField(paid, { paid = it }, label = { Text("تم السداد") }, modifier = Modifier.weight(1f), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), singleLine = true)
+        OutlinedTextField(amount, { amount = it }, label = { Text("قيمة الفاتورة") }, modifier = Modifier.weight(1f).testTag("collect-amount"), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), singleLine = true)
+        OutlinedTextField(paid, { paid = it }, label = { Text("تم السداد") }, modifier = Modifier.weight(1f).testTag("collect-paid"), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), singleLine = true)
         }
         Text("طريقة السداد", style = MaterialTheme.typography.labelLarge)
         Row {
@@ -1271,7 +1272,7 @@ private fun SmartCashCustomerField(
             label = { Text("العميل *") },
             placeholder = { Text("اكتب الاسم أو الكود أو اختر") },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth().onSizeChanged { fieldWidth = it.width }
+            modifier = Modifier.fillMaxWidth().testTag("collect-customer").onSizeChanged { fieldWidth = it.width }
                 .onFocusChanged { focus ->
                     if (!focus.isFocused) open = false
                     else if (query.isBlank()) { all = true; open = true }

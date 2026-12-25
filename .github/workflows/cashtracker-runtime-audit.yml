@@ -37,4 +37,15 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: gradle :app:connectedDebugAndroidTest --stacktrace
+          script: |
+            gradle :app:connectedDebugAndroidTest --stacktrace
+            mkdir -p audit-output
+            for kind in welcome account representative print internal-notice internal-update; do
+              adb exec-out run-as com.cashtracker.app cat files/audit-$kind.png > audit-output/$kind.png
+            done
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: CashTracker-Android-audit-screens
+          path: audit-output/
+          if-no-files-found: error

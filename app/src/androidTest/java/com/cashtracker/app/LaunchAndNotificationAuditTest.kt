@@ -5,6 +5,12 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import java.io.File
+import java.math.BigDecimal
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -46,6 +52,11 @@ class LaunchAndNotificationAuditTest {
             compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
     }
+    private fun capture(name:String){
+        val screenshot=checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try{File(c.filesDir,"audit-$name.png").outputStream().use{assertTrue(screenshot.compress(Bitmap.CompressFormat.PNG,100,it))}}
+        finally{screenshot.recycle()}
+    }
     private fun awaitSystem(title:String){
         compose.waitUntil(timeoutMillis=15000){
             manager.activeNotifications.any{it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()==title}
@@ -57,18 +68,62 @@ class LaunchAndNotificationAuditTest {
         val draft=CollectionDraft(CollectionSheet(number="",agentCode="",agentName="",date=LocalDate.now()),
             "","","","","CASH","","")
         DraftStore(c).save(draft)
+        val existingCustomer=CustomerStore(c).add("عميل الاختبار")
         ActivityScenario.launch(MainActivity::class.java).use{
             awaitText("أهلًا بك في CashTracker")
+            capture("welcome")
             compose.onNodeWithText("تفعيل الإشعارات والمتابعة").performClick()
             awaitText("حافظ على حسابك")
+            capture("account")
             compose.onNodeWithText("تخطي الآن").performClick()
             awaitText("بيانات المندوب")
+            capture("representative")
             compose.onNodeWithTag("welcome-agent-name").performTextInput("مندوب الاختبار")
             compose.onNodeWithTag("welcome-agent-code").performTextInput("638")
             compose.onNodeWithText("ابدأ استخدام CashTracker").performScrollTo().performClick()
             awaitText("مرحبًا، مندوب الاختبار")
             assertEquals("638",c.getSharedPreferences("cashtracker_agent_profile",Context.MODE_PRIVATE).getString("code",null))
             assertTrue(c.getSharedPreferences("ct_welcome_v1",Context.MODE_PRIVATE).getBoolean("completed",false))
+            compose.onNodeWithText("إضافة تحصيل").performClick()
+            awaitText("إضافة فاتورة وتحصيل")
+            compose.onNodeWithTag("collect-customer").performScrollTo().performTextInput(existingCustomer.name)
+            compose.onNodeWithTag("collect-invoice").performScrollTo().performTextInput("A١٢٣")
+            compose.onNodeWithTag("collect-amount").performScrollTo().performTextInput("100")
+            compose.onNodeWithTag("collect-paid").performScrollTo().performTextInput("50")
+            awaitText("باقي 50")
+            compose.onNodeWithText("إضافة للسجل").performScrollTo().performClick()
+            awaitText("الفواتير المسجلة (1)")
+            compose.onNodeWithText("حفظ وإنهاء").performClick()
+            awaitText("الكشوف")
+            val store=CollectionStore(c)
+            compose.waitUntil(timeoutMillis=10000){store.ids().size==1}
+            val saved=store.read(store.ids().single())
+            assertEquals("638",saved.agentCode)
+            assertEquals("1",saved.number)
+            assertEquals(existingCustomer.id,saved.invoices.single().customer.id)
+            assertEquals("123",saved.invoices.single().number)
+            assertEquals(0,BigDecimal("50").compareTo(saved.remaining))
+            // Exercise the actual A4 renderer on Android and check the blue company logo.
+            val pdf=File(c.cacheDir,"audit-form.pdf")
+            pdf.outputStream().use{CollectionSheetPdf.write(c,saved,it)}
+            PdfRenderer(ParcelFileDescriptor.open(pdf,ParcelFileDescriptor.MODE_READ_ONLY)).use{renderer->
+                assertEquals(1,renderer.pageCount)
+                renderer.openPage(0).use{page->
+                    assertEquals(595,page.width);assertEquals(842,page.height)
+                    val bmp=Bitmap.createBitmap(page.width,page.height,Bitmap.Config.ARGB_8888)
+                    try{
+                        page.render(bmp,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        var blue=0
+                        for(y in 40..125)for(x in 360..560){
+                            val color=bmp.getPixel(x,y)
+                            if(Color.blue(color)>Color.red(color)+25&&Color.blue(color)>Color.green(color)+8)blue++
+                        }
+                        assertTrue("Mediterraneo blue logo not rendered",blue>20)
+                        File(c.filesDir,"audit-print.png").outputStream().use{bmp.compress(Bitmap.CompressFormat.PNG,100,it)}
+                    }finally{bmp.recycle()}
+                }
+            }
+            pdf.delete()
         }
     }
     @Test fun notificationAndUpdateBothReachAndroidAndInAppPopup(){
@@ -81,6 +136,7 @@ class LaunchAndNotificationAuditTest {
             instrumentation.runOnMainSync{AppCoreInstallation.postOrdinaryNotice(c,AppNotice("fixture-ordinary","رسالة اختبار محلية","محتوى تجريبي"))}
             awaitSystem("رسالة اختبار محلية")
             awaitText("رسالة اختبار محلية")
+            capture("internal-notice")
             compose.onNodeWithText("عرض الإشعارات").performClick()
             awaitText("الإشعارات")
             assertTrue(CashNoticeInbox.read(c).any{it.id=="fixture-ordinary"})
@@ -95,6 +151,7 @@ class LaunchAndNotificationAuditTest {
             instrumentation.runOnMainSync{UpdateNoticeCenter.postVerified(c,fixture,popup=true)}
             awaitSystem("تحديث جديد لـ CashTracker")
             awaitText("تحديث CashTracker متاح")
+            capture("internal-update")
             assertTrue(CashNoticeInbox.read(c).any{it.id=="update_"+next&&it.update})
         }
     }
