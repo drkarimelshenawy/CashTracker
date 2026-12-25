@@ -287,6 +287,8 @@ private fun CollectionEditor() {
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Surface(color = MaterialTheme.colorScheme.secondary) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Surface(color = Color.White, shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Image(androidx.compose.ui.res.painterResource(R.drawable.ct_mark), contentDescription = "CashTracker", modifier = Modifier.size(48.dp)) }
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text("CashTracker", color = Color.White, style = MaterialTheme.typography.titleLarge)
                     Text("إدارة التحصيل والمبيعات", color = Color(0xFFDCE9F3), style = MaterialTheme.typography.labelMedium)
