@@ -178,6 +178,20 @@ private fun CollectionEditor() {
         }
         receiptPayment = null
     }
+    var cameraPath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        val file = cameraPath?.let { File(it) }
+        val paymentId = receiptPayment
+        try {
+            if(success && file != null && paymentId != null) {
+                val uri = androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".receipts",file)
+                receiptStore.add(paymentId,uri)
+                receiptRevision++
+                notice = "تم حفظ صورة الإيصال"
+            }
+        } catch(e: Exception) { notice = "تعذر حفظ صورة الإيصال" }
+        finally { file?.delete(); cameraPath = null; receiptPayment = null }
+    }
     val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if(uri != null) runCatching {
             draftStore.save(draft)
@@ -270,6 +284,21 @@ private fun CollectionEditor() {
                                 pickReceipt.launch(arrayOf("image/jpeg","image/png","image/webp","application/pdf"))
                             }.onFailure { notice = "تعذر حفظ الكشف قبل إرفاق الإيصال" }
                         }) { Text("إرفاق إيصال فوري") }
+                        TextButton(onClick = {
+                            runCatching {
+                                store.save(sheet)
+                                draftStore.save(draft)
+                                val dir = File(context.cacheDir,"receipt-camera").apply { mkdirs() }
+                                val file = File.createTempFile("capture-", ".jpg",dir)
+                                cameraPath = file.absolutePath
+                                receiptPayment = payment.id
+                                camera.launch(androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".receipts",file))
+                            }.onFailure {
+                                cameraPath?.let { File(it).delete() }
+                                cameraPath = null; receiptPayment = null
+                                notice = "تعذر فتح الكاميرا"
+                            }
+                        }) { Text("تصوير الإيصال") }
                     }
                     TextButton(onClick = { pendingDelete = invoice.id to null }) { Text("حذف") }
                 }
