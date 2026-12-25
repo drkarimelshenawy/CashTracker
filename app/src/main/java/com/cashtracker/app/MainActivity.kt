@@ -36,6 +36,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.cashtracker.app.domain.*
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -49,11 +50,24 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         incoming=intent
+        val animateLaunch = savedInstanceState == null &&
+            intent?.action == android.content.Intent.ACTION_MAIN &&
+            android.animation.ValueAnimator.areAnimatorsEnabled()
         setContent {
+            var showSplash by remember { mutableStateOf(animateLaunch) }
+            LaunchedEffect(incoming?.action) {
+                if (incoming?.action != android.content.Intent.ACTION_MAIN) showSplash = false
+            }
+            LaunchedEffect(showSplash) {
+                if (showSplash) {
+                    kotlinx.coroutines.delay(780L)
+                    showSplash = false
+                }
+            }
             val prefs = remember { getSharedPreferences("cashtracker_appearance", MODE_PRIVATE) }
             var dark by remember { mutableStateOf(prefs.getBoolean("dark", false)) }
             SideEffect {
-                val style = if(dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT,android.graphics.Color.TRANSPARENT)
+                val style = if(dark && !showSplash) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT,android.graphics.Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle=style,navigationBarStyle=style)
             }
             MaterialTheme(colorScheme=cashColors(dark),typography=cashTypography(),shapes=Shapes(small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(22.dp))) {
@@ -67,11 +81,36 @@ class MainActivity : ComponentActivity() {
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){UpdateNoticeCenter.cleanupInstalled(applicationContext)}
                             if(incoming?.action!=UpdateNoticeCenter.OPEN)updateSession.check(false)
                         }
-                        CollectionEditor(updateSession,incoming,{consumeNotice()}) { dark = !dark; prefs.edit().putBoolean("dark",dark).apply() }
-                        CashUpdateDialog(true,updateSession)
+                        if (showSplash) {
+                            CashLaunchSplash()
+                            BackHandler { showSplash = false }
+                        } else {
+                            CollectionEditor(updateSession,incoming,{consumeNotice()}) { dark = !dark; prefs.edit().putBoolean("dark",dark).apply() }
+                            CashUpdateDialog(true,updateSession)
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+/** A short, local vector animation; never waits for network or a timer on resume. */
+@Composable
+private fun CashLaunchSplash() {
+    Surface(Modifier.fillMaxSize(),color=Color.White) {
+        Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
+            AndroidView(
+                factory={ context ->
+                    android.widget.ImageView(context).apply {
+                        contentDescription="CashTracker"
+                        scaleType=android.widget.ImageView.ScaleType.FIT_CENTER
+                        setImageResource(R.drawable.ct_splash_animated)
+                        post { (drawable as? android.graphics.drawable.Animatable)?.start() }
+                    }
+                },
+                modifier=Modifier.size(288.dp)
+            )
         }
     }
 }

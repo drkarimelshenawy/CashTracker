@@ -1,0 +1,6 @@
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ct_splash_mark">
+    <target android:name="mark" android:animation="@animator/ct_splash_scale"/>
+    <target android:name="growth" android:animation="@animator/ct_splash_growth"/>
+    <target android:name="check" android:animation="@animator/ct_splash_check"/>
+</animated-vector>
