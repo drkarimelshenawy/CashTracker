@@ -96,7 +96,7 @@ object BackupRestore {
                 }
             }
             runCatching{CashSyncPrefs.queue(context)}
-            return installed.size + if (draftReplaced) 1 else 0
+            return@synchronized installed.size + if (draftReplaced) 1 else 0
         } catch(e: Exception) {
             installed.forEach { it.delete() }
             if (draftReplaced) {

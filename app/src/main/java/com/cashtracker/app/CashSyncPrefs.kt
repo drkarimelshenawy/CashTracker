@@ -55,7 +55,7 @@ internal object CashSyncPrefs {
         val b=Base64.decode(value,Base64.NO_WRAP)
         return Cipher.getInstance("AES/GCM/NoPadding").run{init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,b.copyOfRange(0,12)));doFinal(b.copyOfRange(12,b.size)).toString(Charsets.UTF_8)}
     }
-    @Synchronized fun password(c:Context,value:String){
+    @Synchronized fun setPassword(c:Context,value:String){
         val id=uid(c);check(linked(c))
         if(value.isEmpty()){check(p(c).edit().remove("password:"+id).commit());return}
         require(value.length>=8)

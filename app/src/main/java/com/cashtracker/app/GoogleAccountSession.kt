@@ -1,23 +1,64 @@
 package com.cashtracker.app
 
 import android.content.Context
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import androidx.activity.ComponentActivity
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
 import com.google.android.gms.tasks.Tasks
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.GoogleAuthProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
-/** Explicit Google account identity, separate from anonymous AppCore Firebase authentication.
- * Adapted from the HatchTracker account session; no token is persisted by CashTracker. */
-@Suppress("DEPRECATION")
+/** Adapted from HatchTracker GoogleAccountSession. Google identity is isolated from anonymous AppCore.
+ * Local account selection uses Credential Manager; when Firebase is configured, validate with the named Google auth app.
+ * Drive access must independently verify the selected account via Drive about(). Never persist an ID/access token. */
 internal object GoogleAccountSession {
+    private const val NAME="cashtracker-google-account"
+    // Public OAuth web client from the supplied CashTracker registration in appcore-2026.
+    private const val CLIENT="316863421809-fhjbra0e6d4vf10gnnc6bcj0rodvaegp.apps.googleusercontent.com"
     data class Account(val uid:String,val name:String,val email:String,val photo:String?)
-    fun client(c:Context)=GoogleSignIn.getClient(c,GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN).requestEmail().requestProfile().build())
-    fun current(c:Context):Account?=GoogleSignIn.getLastSignedInAccount(c)?.let {
-        val uid=it.id;val email=it.email
-        if(uid.isNullOrBlank()||email.isNullOrBlank())null else Account(uid,it.displayName.orEmpty(),email,it.photoUrl?.toString())
+    private fun prefs(c:Context)=c.getSharedPreferences("ct_google_identity",Context.MODE_PRIVATE)
+    @Synchronized private fun auth(c:Context):FirebaseAuth{
+        val app=FirebaseApp.getApps(c).firstOrNull{it.name==NAME}?:FirebaseApp.initializeApp(c.applicationContext,FirebaseApp.getInstance().options,NAME)
+        return FirebaseAuth.getInstance(app)
     }
-    fun signOut(c:Context){
+    fun current(c:Context):Account?{
+        val p=prefs(c);val email=p.getString("email",null)?:return null
+        if(AppCoreInstallation.configured()){
+            val u=runCatching{auth(c).currentUser}.getOrNull()?:return null
+            if(u.isAnonymous||!u.isEmailVerified||u.email?.equals(email,true)!=true||u.providerData.none{it.providerId=="google.com"})return null
+        }
+        return Account(email.lowercase(java.util.Locale.ROOT),p.getString("name","").orEmpty(),email,p.getString("photo",null))
+    }
+    suspend fun signIn(activity:ComponentActivity):Account{
+        val option=GetSignInWithGoogleOption.Builder(CLIENT).build()
+        val result=CredentialManager.create(activity).getCredential(activity,GetCredentialRequest.Builder().addCredentialOption(option).build())
+        val cred=result.credential
+        require(cred is CustomCredential&&cred.type==GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
+        val google=GoogleIdTokenCredential.createFrom(cred.data)
+        var email=google.id;var name=google.displayName.orEmpty();var photo=google.profilePictureUri?.toString()
+        if(AppCoreInstallation.configured()){
+            val user=withContext(Dispatchers.IO){Tasks.await(auth(activity).signInWithCredential(GoogleAuthProvider.getCredential(google.idToken,null)),30,TimeUnit.SECONDS).user}
+            require(user!=null&&!user.isAnonymous&&user.isEmailVerified&&user.email?.equals(email,true)==true)
+            email=requireNotNull(user.email);name=user.displayName.orEmpty();photo=user.photoUrl?.toString()
+        }
+        require(email.isNotBlank())
+        val p=prefs(activity);val prev=p.getString("email",null)
+        if(prev!=null&&!prev.equals(email,true))CashSyncPrefs.unlink(activity)
+        check(p.edit().putString("email",email).putString("name",name).putString("photo",photo).commit())
+        return checkNotNull(current(activity))
+    }
+    suspend fun signOut(c:Context){
         CashSyncPrefs.unlink(c)
-        Tasks.await(client(c).signOut(),30,TimeUnit.SECONDS)
+        if(AppCoreInstallation.configured())auth(c).signOut()
+        check(prefs(c).edit().clear().commit())
+        CredentialManager.create(c).clearCredentialState(ClearCredentialStateRequest())
     }
 }

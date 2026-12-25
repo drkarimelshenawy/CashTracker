@@ -1,5 +1,5 @@
 # CashTracker smart storage
-Adapted from HatchTracker 1.1.7 account-bound Drive authorization, immutable revision, recovery and baseline protocol. No change to HatchTracker or AppCore. CashTracker uses the Android Google account SDK for explicit selection separate from Firebase anonymous AppCore auth; the Android OAuth registration must match the installed signing fingerprint.
+Adapted from HatchTracker 1.1.7 account-bound Drive authorization, immutable revision, recovery and baseline protocol. No change to HatchTracker or AppCore. CashTracker uses the Credential Manager Google identity for explicit selection separate from Firebase anonymous AppCore auth; When configured, named Firebase Auth validates the account independently of anonymous AppCore. The Android OAuth registration must match the installed signing fingerprint.
 
 - Settings: Account, Storage & sync, Backup & restore. Tap representative header to open account.
 - Saved collections, customers, receipts and invoice photos synchronize to the selected account via drive.file. Active draft and representative preferences stay locally per device. Drive revisions are immutable and checksummed; divergent histories stop without overwriting. Open a new sheet before pulling a change to the currently open saved sheet.

@@ -9,10 +9,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
-import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.identity.Identity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -24,23 +24,25 @@ import kotlinx.coroutines.delay
     var busy by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
     val scope=rememberCoroutineScope()
-    val login=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){result->
-        busy=false
-        if(result.resultCode==Activity.RESULT_OK){
-            runCatching{GoogleSignIn.getSignedInAccountFromIntent(result.data).getResult(com.google.android.gms.common.api.ApiException::class.java);requireNotNull(GoogleAccountSession.current(activity))}
-                .onSuccess{account=it;onChanged();message="تم تسجيل الدخول"}
-                .onFailure{message="تعذر تسجيل الدخول؛ تحقق من تسجيل التطبيق وبصمة التوقيع"}
-        }else message="تم إلغاء تسجيل الدخول"
+    fun login(){
+        busy=true;message=""
+        scope.launch{
+            try{account=GoogleAccountSession.signIn(activity);onChanged();message="تم تسجيل الدخول"}
+            catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(_:androidx.credentials.exceptions.GetCredentialCancellationException){message="تم إلغاء تسجيل الدخول"}
+            catch(_:Exception){message="تعذر تسجيل الدخول؛ تحقق من تسجيل التطبيق وبصمة التوقيع"}
+            finally{busy=false}
+        }
     }
     PageHeading("الحساب الشخصي","حساب Google مستقل عن بيانات المندوب")
     FormGroup("حساب Google"){
         val a=account
         if(a==null){
             Text("يمكنك استخدام التطبيق بدون حساب؛ تحتاج الحساب للمزامنة والنسخ السحابي فقط.")
-            Button(enabled=!busy,onClick={busy=true;runCatching{login.launch(GoogleAccountSession.client(activity).signInIntent)}.onFailure{busy=false;message="تعذر فتح تسجيل الدخول"}},modifier=Modifier.fillMaxWidth()){Text("تسجيل الدخول باستخدام Google")}
+            Button(enabled=!busy,onClick=::login,modifier=Modifier.fillMaxWidth()){Text("تسجيل الدخول باستخدام Google")}
         }else{
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                Surface(shape=androidx.compose.foundation.shape.CircleShape,color=MaterialTheme.colorScheme.primaryContainer,modifier=Modifier.size(48.dp)){Box(contentAlignment=Alignment.Center){Text(a.name.ifBlank{a.email}.take(1).uppercase(),style=MaterialTheme.typography.titleLarge)}}
+                CashGoogleAvatar(a)
                 Column(Modifier.weight(1f)){Text(a.name.ifBlank{a.email},style=MaterialTheme.typography.titleMedium);Text(a.email,style=MaterialTheme.typography.bodySmall)}
             }
             OutlinedButton(enabled=!busy,onClick=onStorage,modifier=Modifier.fillMaxWidth()){Text("إدارة التخزين والمزامنة")}
@@ -120,12 +122,29 @@ import kotlinx.coroutines.delay
         DetailLine("كلمة السر",if(passwordSet)"محفوظة بأمان على الجهاز" else "غير مفعّلة")
         Text("بدون كلمة سر تُحمى الملفات بواسطة حساب Google وصلاحيات Drive؛ لا يوجد تشفير إضافي بكلمة سر. النسخ المشفرة تحتاج نفس كلمة السر على الأجهزة الأخرى.",style=MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled=!busy,onClick={password="";passwordDialog=true},modifier=Modifier.fillMaxWidth()){Text(if(passwordSet)"تعديل كلمة السر" else "إعداد كلمة سر اختيارية")}
-        if(passwordSet)TextButton(enabled=!busy,onClick={CashSyncPrefs.password(activity,"");refresh();message="أزيلت كلمة السر المحلية فقط؛ النسخ المشفرة السابقة لم تتغير"}){Text("إزالة كلمة السر من الجهاز")}
+        if(passwordSet)TextButton(enabled=!busy,onClick={CashSyncPrefs.setPassword(activity,"");refresh();message="أزيلت كلمة السر المحلية فقط؛ النسخ المشفرة السابقة لم تتغير"}){Text("إزالة كلمة السر من الجهاز")}
     }
     FormGroup("النسخ المحلي التلقائي"){
         Row(verticalAlignment=Alignment.CenterVertically){Text("نسخة يومية خاصة بالتطبيق",Modifier.weight(1f));Switch(localAuto,{localAuto=it;CashSyncPrefs.localAuto(activity,it)})}
         Text("تُحفظ آخر 7 نسخ داخل مساحة التطبيق الخاصة. استخدم تصدير النسخة الاحتياطية للحماية عند حذف التطبيق.",style=MaterialTheme.typography.bodySmall)
     }
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("ربط حساب Google Drive؟")},text={Text("قد تُرفع بيانات التحصيل والعملاء والمرفقات المحفوظة إلى حساب "+a?.email+". كلمة سر المزامنة اختيارية. لن تُستبدل البيانات المتعارضة تلقائيًا.")},confirmButton={TextButton(onClick={confirm=false;connect()}){Text("ربط")}},dismissButton={TextButton(onClick={confirm=false}){Text("إلغاء")}})
-    if(passwordDialog)AlertDialog(onDismissRequest={passwordDialog=false},title={Text("كلمة سر المزامنة")},text={OutlinedTextField(password,{password=it},label={Text("8 أحرف على الأقل")},visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())},confirmButton={TextButton(enabled=password.length>=8,onClick={runCatching{CashSyncPrefs.password(activity,password)}.onSuccess{passwordDialog=false;password="";refresh()}.onFailure{message="تعذر حفظ كلمة السر"}}){Text("حفظ")}},dismissButton={TextButton(onClick={passwordDialog=false;password=""}){Text("إلغاء")}})
+    if(passwordDialog)AlertDialog(onDismissRequest={passwordDialog=false},title={Text("كلمة سر المزامنة")},text={OutlinedTextField(password,{password=it},label={Text("8 أحرف على الأقل")},visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())},confirmButton={TextButton(enabled=password.length>=8,onClick={runCatching{CashSyncPrefs.setPassword(activity,password)}.onSuccess{passwordDialog=false;password="";refresh()}.onFailure{message="تعذر حفظ كلمة السر"}}){Text("حفظ")}},dismissButton={TextButton(onClick={passwordDialog=false;password=""}){Text("إلغاء")}})
+}
+
+@Composable private fun CashGoogleAvatar(a:GoogleAccountSession.Account){
+    val bitmap by produceState<android.graphics.Bitmap?>(null,a.photo){
+        value=withContext(Dispatchers.IO){runCatching{
+            val url=java.net.URL(a.photo?:return@runCatching null)
+            require(url.protocol=="https"&&(url.host=="googleusercontent.com"||url.host.endsWith(".googleusercontent.com")))
+            val c=url.openConnection() as java.net.HttpURLConnection
+            c.connectTimeout=5000;c.readTimeout=5000;c.instanceFollowRedirects=false
+            try{require(c.responseCode==200);val data=c.inputStream.use{i->val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(4096);while(true){val n=i.read(buffer);if(n<0)break;require(out.size()+n<=1024*1024);out.write(buffer,0,n)};out.toByteArray()};android.graphics.BitmapFactory.decodeByteArray(data,0,data.size)}finally{c.disconnect()}
+        }.getOrNull()}
+    }
+    Surface(shape=androidx.compose.foundation.shape.CircleShape,color=MaterialTheme.colorScheme.primaryContainer,modifier=Modifier.size(48.dp)){
+        val b=bitmap
+        if(b!=null)androidx.compose.foundation.Image(b.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=androidx.compose.ui.layout.ContentScale.Crop)
+        else Box(contentAlignment=Alignment.Center){Text(a.name.ifBlank{a.email}.take(1).uppercase(),style=MaterialTheme.typography.titleLarge)}
+    }
 }

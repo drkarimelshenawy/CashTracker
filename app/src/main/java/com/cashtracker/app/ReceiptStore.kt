@@ -38,7 +38,7 @@ class ReceiptStore(private val context: Context, private val invoicePhotos:Boole
             val target = File(dir,"$hash.$ext")
             if (!target.exists()) check(tmp.renameTo(target))
             runCatching{CashSyncPrefs.queue(context)}
-            return target
+            return@synchronized target
         } finally { tmp.delete() }
     }
     @Synchronized fun remove(ownerId:String,file:File)=synchronized(CashDataLock.lock){

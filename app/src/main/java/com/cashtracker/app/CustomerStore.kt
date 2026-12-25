@@ -21,7 +21,7 @@ class CustomerStore(private val context: Context) {
         require(clean.isNotBlank())
         val key = CatalogSearch.normalize(clean)
         require(key.isNotBlank())
-        old.firstOrNull { CatalogSearch.normalize(it.name) == key }?.let { return it }
+        old.firstOrNull { CatalogSearch.normalize(it.name) == key }?.let { return@synchronized it }
         val customer = Customer(name = clean)
         val a = JSONArray()
         (old + customer).forEach { c -> a.put(JSONObject().put("id",c.id).put("name",c.name).put("code",c.code)) }
@@ -29,6 +29,6 @@ class CustomerStore(private val context: Context) {
         try { stream.write(a.toString().toByteArray(Charsets.UTF_8)); file.finishWrite(stream) }
         catch(e: Exception) { file.failWrite(stream); throw e }
         runCatching{CashSyncPrefs.queue(context)}
-        return customer
+        return@synchronized customer
     }
 }
