@@ -1,0 +1,27 @@
+package com.cashtracker.app
+
+import android.content.Context
+import java.io.File
+import java.io.OutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+object BackupExport {
+    fun write(context: Context, output: OutputStream) {
+        val root = context.filesDir
+        val sources = listOf("collections","receipts","customers.json","active-draft.json")
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("cashtracker-version.txt"))
+            zip.write("CashTracker backup schema 1".toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+            sources.forEach { name ->
+                val source = File(root,name)
+                if(source.exists()) source.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }.forEach { file ->
+                    zip.putNextEntry(ZipEntry(file.relativeTo(root).invariantSeparatorsPath))
+                    file.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
+            }
+        }
+    }
+}
