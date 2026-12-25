@@ -46,12 +46,14 @@ jobs:
             mkdir -p delivery
             cp app/build/outputs/apk/release/app-release.apk delivery/CashTracker-1.0.3.apk
           else
-            gradle :app:testDebugUnitTest :app:assembleDebug "${args[@]}" --stacktrace
+            gradle :app:testDebugUnitTest :app:assembleRelease "${args[@]}" --stacktrace
             mkdir -p delivery
-            cp app/build/outputs/apk/debug/app-debug.apk delivery/CashTracker-1.0.3-debug.apk
+            cp app/build/outputs/apk/release/app-release-unsigned.apk delivery/CashTracker-1.0.3-unsigned.apk
+            cp "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar" delivery/
+            cp "$ANDROID_HOME/build-tools/36.0.0/zipalign" delivery/
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: CashTracker-1.0.3
-          path: delivery/*.apk
+          name: CashTracker-1.0.3-local-signing-bundle
+          path: delivery/
           if-no-files-found: error

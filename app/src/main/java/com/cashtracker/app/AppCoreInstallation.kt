@@ -45,8 +45,8 @@ object AppCoreInstallation {
     private const val topic="appcore_v2_cashtracker_android"
     internal const val NOTIFICATION_CHANNEL="ct_updates_v2"
     private fun prefs(c:Context)=c.getSharedPreferences("ct_appcore_installation",Context.MODE_PRIVATE)
-    fun configured():Boolean=BuildConfig.APPCORE_CONFIGURED&&runCatching{
-        FirebaseApp.getInstance().options.projectId=="appcore-2026"
+    fun configured():Boolean=runCatching{
+        FirebaseApp.getInstance().options.let{it.projectId=="appcore-2026"&&it.applicationId==CASH_FIREBASE_APP}
     }.getOrDefault(false)
     fun consent(c:Context)=prefs(c).getBoolean("notifications",false)
     fun enabled(c:Context)=consent(c)&&NotificationManagerCompat.from(c).areNotificationsEnabled()&&
