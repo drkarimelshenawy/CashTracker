@@ -192,16 +192,29 @@ private fun CollectionEditor() {
         } catch(e: Exception) { notice = "تعذر حفظ صورة الإيصال" }
         finally { file?.delete(); cameraPath = null; receiptPayment = null }
     }
-    val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+    var backupPassword by remember { mutableStateOf("") }
+    val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if(uri != null) runCatching {
             draftStore.save(draft)
             store.save(sheet)
-            requireNotNull(context.contentResolver.openOutputStream(uri,"wt")).use { BackupExport.write(context,it) }
+            val temp = File.createTempFile("backup-", ".zip",context.cacheDir)
+            try {
+                temp.outputStream().use { BackupExport.write(context,it) }
+                requireNotNull(context.contentResolver.openOutputStream(uri,"wt")).use { out ->
+                    temp.inputStream().use { BackupCrypto.encrypt(it,out,backupPassword) }
+                }
+            } finally { temp.delete() }
         }.onSuccess { notice = "تم تصدير النسخة الاحتياطية" }.onFailure { notice = "تعذر تصدير النسخة الاحتياطية" }
     }
     val restoreBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if(uri != null) runCatching {
-            requireNotNull(context.contentResolver.openInputStream(uri)).use { BackupRestore.restore(context,it) }
+            val temp = File.createTempFile("restore-", ".zip",context.cacheDir)
+            try {
+                requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                    temp.outputStream().use { BackupCrypto.decrypt(input,it,backupPassword) }
+                }
+                temp.inputStream().use { BackupRestore.restore(context,it) }
+            } finally { temp.delete() }
         }.onSuccess { count ->
             savedIds = store.ids()
             customers = customerStore.read()
@@ -357,9 +370,10 @@ private fun CollectionEditor() {
         }
         if(section == 2) {
         Text("النسخ الاحتياطي والاستعادة",style = MaterialTheme.typography.titleLarge)
-        OutlinedButton(onClick = { backup.launch("CashTracker-backup-" + LocalDate.now() + ".zip") }) { Text("تصدير نسخة احتياطية") }
-        OutlinedButton(onClick = { restoreBackup.launch(arrayOf("application/zip","application/octet-stream")) }) { Text("استعادة نسخة احتياطية") }
-        Text("النسخة غير مشفرة؛ احفظها في مكان خاص")
+        OutlinedTextField(backupPassword,{ backupPassword = it },label = { Text("كلمة مرور النسخة الاحتياطية") },visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),singleLine = true)
+        OutlinedButton(enabled = backupPassword.length >= 8,onClick = { backup.launch("CashTracker-backup-" + LocalDate.now() + ".ctbackup") }) { Text("تصدير نسخة احتياطية") }
+        OutlinedButton(enabled = backupPassword.length >= 8,onClick = { restoreBackup.launch(arrayOf("*/*")) }) { Text("استعادة نسخة احتياطية") }
+        Text("احتفظ بكلمة المرور؛ لا يمكن استعادة النسخة المشفرة بدونها (8 أحرف على الأقل)")
         }
         if(section == 1) {
         savedIds.forEach { id ->
