@@ -5,10 +5,11 @@ import android.graphics.pdf.PdfDocument
 import android.text.*
 import com.cashtracker.app.domain.CollectionSheet
 import java.io.OutputStream
+import java.io.File
 
 object CollectionSheetPdf {
     const val ROWS = 20
-    fun write(sheet: CollectionSheet, output: OutputStream, logo: Bitmap? = null) {
+    fun write(sheet: CollectionSheet, output: OutputStream, logo: Bitmap? = null, receipts: List<Pair<String, File>> = emptyList()) {
         val pages = sheet.pages(ROWS)
         PdfDocument().use { doc ->
             pages.forEachIndexed { index, rows ->
@@ -66,6 +67,28 @@ object CollectionSheetPdf {
                 text("توقيع المندوب",80f,271f,50f,8f)
                 text("توقيع المستلم",145f,271f,50f,8f)
                 doc.finishPage(page)
+            }
+            var pageNumber = pages.size
+            receipts.forEach { (label, file) ->
+                val count = ReceiptPreview.pageCount(file)
+                repeat(count) { index ->
+                    val bitmap = ReceiptPreview.render(file,index)
+                    try {
+                        val page = doc.startPage(PdfDocument.PageInfo.Builder(595,842,++pageNumber).create())
+                        val canvas = page.canvas
+                        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                        val title = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14f; color = Color.BLACK }
+                        val heading = "إيصال سداد — " + label + " (" + (index+1) + "/" + count + ")"
+                        val layout = StaticLayout.Builder.obtain(heading,0,heading.length,title,535)
+                            .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_RTL).setAlignment(Layout.Alignment.ALIGN_CENTER).build()
+                        canvas.save(); canvas.translate(30f,25f); layout.draw(canvas); canvas.restore()
+                        val top = 35f + layout.height
+                        val scale = minOf(535f/bitmap.width,(812f-top)/bitmap.height)
+                        val w = bitmap.width*scale; val h = bitmap.height*scale
+                        canvas.drawBitmap(bitmap,null,RectF((595f-w)/2,top,(595f+w)/2,top+h),paint)
+                        doc.finishPage(page)
+                    } finally { bitmap.recycle() }
+                }
             }
             doc.writeTo(output)
         }
