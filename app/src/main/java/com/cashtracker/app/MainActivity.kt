@@ -93,12 +93,13 @@ private fun CollectionEditor() {
         }
         receiptPayment = null
     }
+    var includeReceipts by remember { mutableStateOf(true) }
     var exportSheet by remember { mutableStateOf<CollectionSheet?>(null) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         val snapshot = exportSheet
         if (uri != null && snapshot != null) {
             runCatching {
-                val bytes = java.io.ByteArrayOutputStream().also { CollectionSheetPdf.write(snapshot, it) }.toByteArray()
+                val bytes = java.io.ByteArrayOutputStream().also { CollectionSheetPdf.write(snapshot, it, receipts = if (includeReceipts) snapshot.invoices.flatMap { invoice -> invoice.payments.flatMap { payment -> receiptStore.list(payment.id).map { file -> (invoice.customer.name + " — " + invoice.number + " — " + payment.reference) to file } } } else emptyList()) }.toByteArray()
                 requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
             }.onSuccess { notice = "تم تصدير PDF" }.onFailure { notice = "تعذر تصدير PDF، راجع طول البيانات" }
         }
@@ -177,6 +178,7 @@ private fun CollectionEditor() {
                 .onSuccess { savedIds = store.ids(); notice = "تم حفظ الكشف" }
                 .onFailure { notice = "تعذر الحفظ، راجع البيانات" }
         }) { Text("حفظ الكشف") }
+        Row { Checkbox(checked = includeReceipts, onCheckedChange = { includeReceipts = it }); Text("إضافة الإيصالات إلى ملف PDF") }
         OutlinedButton(onClick = {
             exportSheet = sheet
             export.launch("CashTracker-" + sheet.date + ".pdf")
