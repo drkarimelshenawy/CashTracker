@@ -32,28 +32,29 @@ jobs:
           CASHTRACKER_KEY_ALIAS: ${{ secrets.CASHTRACKER_KEY_ALIAS }}
           CASHTRACKER_KEY_PASSWORD: ${{ secrets.CASHTRACKER_KEY_PASSWORD }}
         run: |
+          python3 scripts/test-provision-firebase-apk.py
           args=()
           if [ -n "$FIREBASE_JSON" ]; then
             printf '%s' "$FIREBASE_JSON" > app/google-services.json
             args+=(-PcashtrackerAppCore=true)
           fi
-          if [ -n "$KEYSTORE_BASE64" ]; then
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$FIREBASE_JSON" ]; then
             export CASHTRACKER_KEYSTORE="$RUNNER_TEMP/cashtracker.jks"
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$CASHTRACKER_KEYSTORE"
             chmod 600 "$CASHTRACKER_KEYSTORE"
             if [ -z "$CASHTRACKER_KEY_PASSWORD" ]; then export CASHTRACKER_KEY_PASSWORD="$CASHTRACKER_STORE_PASSWORD"; fi
             gradle :app:testDebugUnitTest :app:assembleRelease "${args[@]}" --stacktrace
             mkdir -p delivery
-            cp app/build/outputs/apk/release/app-release.apk delivery/CashTracker-1.0.4.apk
+            cp app/build/outputs/apk/release/app-release.apk delivery/CashTracker-1.0.5.apk
           else
             gradle :app:testDebugUnitTest :app:assembleRelease "${args[@]}" --stacktrace
             mkdir -p delivery
-            cp app/build/outputs/apk/release/app-release-unsigned.apk delivery/CashTracker-1.0.4-unsigned.apk
+            cp app/build/outputs/apk/release/app-release-unsigned.apk delivery/CashTracker-1.0.5-unsigned.apk
             cp "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar" delivery/
             cp "$ANDROID_HOME/build-tools/36.0.0/zipalign" delivery/
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: CashTracker-1.0.4-local-signing-bundle
+          name: CashTracker-1.0.5-local-signing-bundle
           path: delivery/
           if-no-files-found: error
