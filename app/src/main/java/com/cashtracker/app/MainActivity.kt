@@ -474,14 +474,25 @@ private fun CollectionEditor() {
         Text("احتفظ بكلمة المرور؛ لا يمكن استعادة النسخة المشفرة بدونها (8 أحرف على الأقل)")
         }
         if(section == 1) {
+        var sheetQuery by remember { mutableStateOf("") }
+        OutlinedTextField(sheetQuery, { sheetQuery = it }, label = { Text("بحث برقم الكشف أو التاريخ أو المندوب") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        if (savedIds.isEmpty()) Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(20.dp)) { Text("لا توجد كشوف محفوظة", style = MaterialTheme.typography.titleMedium); Text("سجل التحصيل واحفظ الكشف ليظهر هنا.") } }
         savedIds.forEach { id ->
-            TextButton(onClick = {
+            val saved = runCatching { store.read(id) }.getOrNull()
+            if (saved != null && (sheetQuery.isBlank() || (saved.number + " " + saved.date + " " + saved.agentName).contains(sheetQuery.trim(), ignoreCase = true))) {
+            ElevatedCard(modifier = Modifier.fillMaxWidth(), onClick = {
                 runCatching { store.save(sheet); store.read(id) }.onSuccess { old ->
                     sheetId = old.id; sheetNumber = old.number; date = old.date
                     agent = old.agentName; code = old.agentCode
                     invoices.clear(); invoices.addAll(old.invoices); customer = ""; number = ""; amount = ""; paid = ""; reference = ""; notice = "تم فتح الكشف"; section = 0
                 }.onFailure { notice = "تعذر قراءة الكشف" }
-            }) { Text(runCatching { store.read(id).let { it.date.toString() + " — " + it.number + " — " + it.agentName } }.getOrDefault(id)) }
+            }) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("كشف رقم " + saved.number.ifBlank { "—" }, style = MaterialTheme.typography.titleMedium)
+                Text(saved.date.toString() + " • " + saved.agentName, style = MaterialTheme.typography.bodySmall)
+                Text("السداد: " + saved.paid.toPlainString() + " ج.م", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleLarge)
+                Text("الفواتير: " + saved.invoices.size + " | المتبقي: " + saved.remaining.toPlainString())
+            } }
+            }
         }
         Text("احفظ التعديلات قبل فتح كشف آخر")
         }
