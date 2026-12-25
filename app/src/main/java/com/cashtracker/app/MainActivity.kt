@@ -373,7 +373,11 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     var includeReceipts by remember(sheetId) { mutableStateOf(false) }
     var exportSheet by remember { mutableStateOf<CollectionSheet?>(null) }
     var exportIncludeReceipts by remember { mutableStateOf(false) }
-    var showPrintOptions by remember(sheetId) { mutableStateOf(false) }
+    var showPrintOptions by remember { mutableStateOf(false) }
+    var printTarget by remember { mutableStateOf<CollectionSheet?>(null) }
+    fun requestPrint(target:CollectionSheet){
+        includeReceipts=false;printTarget=target;showPrintOptions=true
+    }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         val snapshot = exportSheet
         if (uri != null && snapshot != null) {
@@ -397,7 +401,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     fun saveCurrentSheet(){
         if(hasPendingInvoice()){notice="أضف الفاتورة الحالية أولًا، ثم احفظ الكشف";return}
         runCatching { require(agent.isNotBlank()&&code.isNotBlank());store.save(sheet) }
-            .onSuccess { savedIds=store.ids();notice="تم حفظ الكشف" }
+            .onSuccess {
+                savedIds=store.ids();notice="";historyCustomer=null;section=1
+                android.widget.Toast.makeText(context,"تم حفظ الكشف",android.widget.Toast.LENGTH_SHORT).show()
+            }
             .onFailure { notice="تعذر الحفظ؛ راجع اسم وكود المندوب والبيانات" }
     }
     fun openSavedSheet(id:String) {
@@ -425,25 +432,27 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }.onFailure{notice="تعذر حفظ الكشف السابق"}
     }
     val printable=invoices.isNotEmpty()&&agent.isNotBlank()&&code.isNotBlank()&&!hasPendingInvoice()
+    val selectedPrintSheet=printTarget ?: sheet
+    val selectedPrintable=selectedPrintSheet.invoices.isNotEmpty()&&selectedPrintSheet.agentName.isNotBlank()&&selectedPrintSheet.agentCode.isNotBlank()
     if(showPrintOptions)AlertDialog(onDismissRequest={showPrintOptions=false},title={Text("تصدير وطباعة الكشف")},
         text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("كشف A4 · "+date.toString()+" · "+invoices.size+" فاتورة",style=MaterialTheme.typography.bodyMedium)
+            Text("كشف A4 · "+selectedPrintSheet.date.toString()+" · "+selectedPrintSheet.invoices.size+" فاتورة",style=MaterialTheme.typography.bodyMedium)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Checkbox(checked=includeReceipts,onCheckedChange={includeReceipts=it})
                 Text("إضافة الإيصالات إلى ملف PDF",Modifier.weight(1f))
             }
             Text("الطباعة تفتح معاينة Android قبل إرسال الورقة للطابعة.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }},
-        confirmButton={TextButton(enabled=printable,onClick={
+        confirmButton={TextButton(enabled=selectedPrintable,onClick={
             showPrintOptions=false
             runCatching {
-                val attachments=if(includeReceipts) sheet.invoices.flatMap{invoice->invoice.payments.flatMap{payment->receiptStore.list(payment.id).map{file->(invoice.customer.name+" — "+invoice.number+" — "+payment.reference) to file}}} else emptyList()
-                CollectionPrint.start(context,sheet,attachments)
+                val attachments=if(includeReceipts) selectedPrintSheet.invoices.flatMap{invoice->invoice.payments.flatMap{payment->receiptStore.list(payment.id).map{file->(invoice.customer.name+" — "+invoice.number+" — "+payment.reference) to file}}} else emptyList()
+                CollectionPrint.start(context,selectedPrintSheet,attachments)
             }.onFailure{notice="تعذر تجهيز الكشف للطباعة"}
         }){Text("معاينة وطباعة")}},
-        dismissButton={TextButton(enabled=printable,onClick={
-            exportSheet=sheet;exportIncludeReceipts=includeReceipts;showPrintOptions=false
-            export.launch("CashTracker-"+sheet.date+".pdf")
+        dismissButton={TextButton(enabled=selectedPrintable,onClick={
+            exportSheet=selectedPrintSheet;exportIncludeReceipts=includeReceipts;showPrintOptions=false
+            export.launch("CashTracker-"+selectedPrintSheet.date+".pdf")
         }){Text("تصدير PDF")}}
     )
     BackHandler(enabled=section!=3 || cloudBusy) {
@@ -574,13 +583,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         var showSheetAgent by remember(sheetId){mutableStateOf(agent.isBlank()||code.isBlank())}
         var recordsOnly by remember(sheetId){mutableStateOf(false)}
         Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
-            Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Column(Modifier.padding(horizontal=10.dp,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Column(Modifier.weight(1f)){
-                        Text("المندوب: "+agent.ifBlank{"غير محدد"},style=MaterialTheme.typography.titleSmall)
-                        if(code.isNotBlank())Text("الكود: "+code,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    TextButton(onClick={showSheetAgent=!showSheetAgent}){Text(if(showSheetAgent)"إخفاء" else "تعديل")}
+                    Text(agent.ifBlank{"المندوب غير محدد"} + (if(code.isNotBlank()) " · "+code else ""),Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,maxLines=2)
+                    TextButton(onClick={showSheetAgent=!showSheetAgent},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text(if(showSheetAgent)"إخفاء" else "تعديل",style=MaterialTheme.typography.labelMedium)}
                 }
                 if(showSheetAgent){
                     OutlinedTextField(agent,{agent=it},label={Text("اسم المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true)
@@ -592,7 +598,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 }
             }
         }
-        CashLedgerSummary("ملخص الكشف",sheet.total,sheet.paid,invoices.size,compact=true)
+        if(invoices.isNotEmpty()) CashEditorTotals(sheet.total,sheet.paid,invoices.size)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             FilterChip(selected=!recordsOnly,onClick={recordsOnly=false},label={Text("إضافة تحصيل")},modifier=Modifier.weight(1f))
             FilterChip(selected=recordsOnly,onClick={recordsOnly=true},label={Text("السجل ("+invoices.size+")")},modifier=Modifier.weight(1f))
@@ -759,7 +765,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             val visible=reads.mapNotNull{it.getOrNull()}.filter{saved->sheetQuery.isBlank()||CatalogSearch.normalize(saved.number+" "+saved.date+" "+saved.agentName).contains(CatalogSearch.normalize(sheetQuery.trim()))}.sortedByDescending{it.date}
             SectionTitle("الكشوف المحفوظة ("+visible.size+")")
             if(visible.isEmpty())CashEmptyState(if(savedIds.isEmpty())"لا توجد كشوف محفوظة" else "لا توجد نتائج مطابقة","سجل التحصيل واحفظ الكشف ليظهر هنا.")
-            visible.forEach{saved->key(saved.id){CashSavedSheetCard(saved){openSavedSheet(saved.id)}}}
+            visible.forEach{saved->key(saved.id){
+                val printAction:(()->Unit)?=if(saved.invoices.isNotEmpty()&&saved.agentName.isNotBlank()&&saved.agentCode.isNotBlank()) { {requestPrint(saved)} } else null
+                CashSavedSheetCard(saved, print=printAction){openSavedSheet(saved.id)}
+            }}
         }
         }
         }
@@ -774,8 +783,8 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         if(section==0&&!cloudBusy){
             Surface(color=MaterialTheme.colorScheme.surface,shadowElevation=3.dp){
                 Row(Modifier.fillMaxWidth().padding(10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
-                    Button(onClick={saveCurrentSheet()},modifier=Modifier.weight(1f).heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)){Text("حفظ الكشف")}
-                    OutlinedButton(onClick={showPrintOptions=true},enabled=printable,modifier=Modifier.weight(1f).heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)){Text("الطباعة وPDF")}
+                    Button(onClick={saveCurrentSheet()},modifier=Modifier.weight(1.4f).heightIn(min=44.dp),shape=RoundedCornerShape(10.dp)){Text("حفظ وإنهاء")}
+                    OutlinedButton(onClick={requestPrint(sheet)},enabled=printable,modifier=Modifier.weight(1f).heightIn(min=44.dp),shape=RoundedCornerShape(10.dp)){Text("طباعة / PDF")}
                 }
             }
         }else if(section in listOf(4,1,3,7,5)&&historyCustomer==null){

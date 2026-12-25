@@ -2,6 +2,7 @@ package com.cashtracker.app
 
 /** A4 coordinates in millimetres measured from the owner-approved sample. */
 internal object MediterraneoTemplate {
+    const val CONTENT_SHIFT_Y = -5.85f
     const val ROWS = 20
     const val TOP = 81.6f
     const val HEADER = 12.0f

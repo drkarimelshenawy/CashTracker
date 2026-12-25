@@ -9,6 +9,7 @@ class CollectionTemplateTest {
         assertEquals(7,MediterraneoTemplate.columns().size)
         assertTrue(MediterraneoTemplate.columns().asList().zipWithNext().all{(a,b)->a<b})
         assertEquals(251.4f,MediterraneoTemplate.BOTTOM,.03f)
+        assertEquals(25.5f+MediterraneoTemplate.CONTENT_SHIFT_Y,297f-(283.2f+MediterraneoTemplate.CONTENT_SHIFT_Y),.01f)
     }
     @Test fun numericInvoiceIdsPreserveLeadingZeros(){
         assertEquals("001234",invoiceDigits("00١٢۳۴"))

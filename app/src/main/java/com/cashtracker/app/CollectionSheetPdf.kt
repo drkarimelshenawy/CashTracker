@@ -28,6 +28,7 @@ object CollectionSheetPdf {
                 val c = page.canvas
                 c.drawColor(Color.WHITE)
                 c.scale(595f / 210f, 842f / 297f)
+                c.translate(0f, MediterraneoTemplate.CONTENT_SHIFT_Y)
                 val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; strokeWidth = .28f }
                 fun line(x: Float, y: Float, x2: Float, y2: Float) { c.drawLine(x,y,x2,y2,p) }
                 fun text(value: String, left: Float, top: Float, width: Float, height: Float, size: Float = 3.7f, strong: Boolean = false,
