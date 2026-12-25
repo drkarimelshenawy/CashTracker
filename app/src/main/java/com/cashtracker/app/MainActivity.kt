@@ -1,6 +1,8 @@
 package com.cashtracker.app
 
 import android.os.Bundle
+import androidx.compose.ui.platform.LocalContext
+import java.util.UUID
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -30,6 +32,13 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun CollectionEditor() {
+    val context = LocalContext.current
+    val store = remember(context) { CollectionStore(context) }
+    var sheetId by remember { mutableStateOf(UUID.randomUUID().toString()) }
+    var sheetNumber by remember { mutableStateOf("") }
+    var date by remember { mutableStateOf(LocalDate.now()) }
+    var savedIds by remember { mutableStateOf(store.ids()) }
+    var notice by remember { mutableStateOf("") }
     var agent by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var customer by remember { mutableStateOf("") }
@@ -38,12 +47,13 @@ private fun CollectionEditor() {
     var paid by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     val invoices = remember { mutableStateListOf<Invoice>() }
-    val sheet = CollectionSheet(number = "", agentCode = code, agentName = agent, date = LocalDate.now(), invoices = invoices.toList())
+    val sheet = CollectionSheet(id = sheetId, number = sheetNumber, agentCode = code, agentName = agent, date = date, invoices = invoices.toList())
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("CashTracker", style = MaterialTheme.typography.headlineMedium)
         Text("كشف تحصيل جديد")
         OutlinedTextField(agent, { agent = it }, label = { Text("اسم المندوب") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(code, { code = it }, label = { Text("كود المندوب") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(sheetNumber, { sheetNumber = it }, label = { Text("رقم الكشف") }, modifier = Modifier.fillMaxWidth())
         Text(sheet.date.toString())
         HorizontalDivider()
         OutlinedTextField(customer, { customer = it }, label = { Text("اسم العميل") }, modifier = Modifier.fillMaxWidth())
@@ -77,6 +87,22 @@ private fun CollectionEditor() {
         Text("إجمالي الفواتير: " + sheet.total.toPlainString())
         Text("إجمالي السداد: " + sheet.paid.toPlainString())
         Text("المتبقي: " + sheet.remaining.toPlainString())
-        Text("نسخة تطوير أولية — البيانات مؤقتة وغير محفوظة")
+        Button(onClick = {
+            runCatching { require(agent.isNotBlank() && code.isNotBlank()); store.save(sheet) }
+                .onSuccess { savedIds = store.ids(); notice = "تم حفظ الكشف" }
+                .onFailure { notice = "تعذر الحفظ، راجع البيانات" }
+        }) { Text("حفظ الكشف") }
+        Text(notice)
+        Text("الكشوف المحفوظة")
+        savedIds.forEach { id ->
+            TextButton(onClick = {
+                runCatching { store.read(id) }.onSuccess { old ->
+                    sheetId = old.id; sheetNumber = old.number; date = old.date
+                    agent = old.agentName; code = old.agentCode
+                    invoices.clear(); invoices.addAll(old.invoices); notice = "تم فتح الكشف"
+                }.onFailure { notice = "تعذر قراءة الكشف" }
+            }) { Text(runCatching { store.read(id).let { it.date.toString() + " — " + it.number + " — " + it.agentName } }.getOrDefault(id)) }
+        }
+        Text("احفظ التعديلات قبل فتح كشف آخر")
     }
 }
