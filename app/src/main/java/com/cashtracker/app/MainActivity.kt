@@ -1,6 +1,9 @@
 package com.cashtracker.app
 
 import android.os.Bundle
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
@@ -63,6 +66,23 @@ private fun CollectionEditor() {
     }
     val receiptStore = remember(context) { ReceiptStore(context) }
     var receiptPayment by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var previewFile by remember { mutableStateOf<File?>(null) }
+    previewFile?.let { file ->
+        var page by remember(file) { mutableIntStateOf(0) }
+        val count = remember(file) { runCatching { ReceiptPreview.pageCount(file) }.getOrDefault(0) }
+        val bitmap = remember(file,page) { runCatching { ReceiptPreview.render(file,page) }.getOrNull() }
+        DisposableEffect(bitmap) { onDispose { bitmap?.recycle() } }
+        AlertDialog(onDismissRequest = { previewFile = null }, title = { Text("معاينة الإيصال") },
+            text = { Column {
+                if(bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = "الإيصال", modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp))
+                else Text("تعذر عرض الإيصال")
+                if(count > 1) Row {
+                    TextButton(onClick = { page-- }, enabled = page > 0) { Text("السابق") }
+                    Text("${page+1} / $count")
+                    TextButton(onClick = { page++ }, enabled = page+1 < count) { Text("التالي") }
+                }
+            } }, confirmButton = { TextButton(onClick = { previewFile = null }) { Text("إغلاق") } })
+    }
     var receiptRevision by remember { mutableIntStateOf(0) }
     val pickReceipt = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val paymentId = receiptPayment
@@ -135,6 +155,7 @@ private fun CollectionEditor() {
                     invoice.payments.filter { it.method == PaymentMethod.FAWRY }.forEach { payment ->
                         val receipts = remember(payment.id, receiptRevision) { receiptStore.list(payment.id) }
                         Text("إيصالات فوري: " + receipts.size)
+                        receipts.forEachIndexed { index, file -> TextButton(onClick = { previewFile = file }) { Text("معاينة إيصال " + (index+1)) } }
                         TextButton(onClick = {
                             runCatching { store.save(sheet) }.onSuccess {
                                 savedIds = store.ids()
