@@ -180,6 +180,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     }
     val receiptStore = remember(context) { ReceiptStore(context) }
     val invoicePhotoStore = remember(context) { ReceiptStore(context, invoicePhotos=true) }
+    val pendingPhotoStore=remember(context){ReceiptStore(context,invoicePhotos=true,staged=true)}
     var receiptPayment by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var editInvoice by remember { mutableStateOf<Invoice?>(null) }
     editInvoice?.let { old ->
@@ -314,24 +315,25 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         finally { file?.delete(); cameraPath = null; receiptPayment = null }
     }
     var invoicePhotoTarget by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var invoicePhotoPending by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var invoicePhotoCameraPath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var invoicePhotoRevision by remember { mutableIntStateOf(0) }
     LaunchedEffect(syncRevision){savedIds=store.ids();customers=customerStore.read();receiptRevision++;invoicePhotoRevision++}
-    var pendingInvoicePhotoDelete by remember { mutableStateOf<Pair<String,File>?>(null) }
-    pendingInvoicePhotoDelete?.let { (invoiceId,file) ->
+    var pendingInvoicePhotoDelete by remember { mutableStateOf<Triple<String,File,Boolean>?>(null) }
+    pendingInvoicePhotoDelete?.let { (invoiceId,file,isPending) ->
         AlertDialog(onDismissRequest={pendingInvoicePhotoDelete=null},title={Text("حذف صورة الفاتورة؟")},
             text={Text("سيتم إزالة هذه الصورة فقط؛ الفاتورة ومبالغ السداد محفوظة.")},
             confirmButton={TextButton(onClick={
-                runCatching{invoicePhotoStore.remove(invoiceId,file)}.onSuccess{invoicePhotoRevision++;notice="تم حذف الصورة"}.onFailure{notice="تعذر حذف الصورة"}
+                runCatching{(if(isPending)pendingPhotoStore else invoicePhotoStore).remove(invoiceId,file)}.onSuccess{invoicePhotoRevision++;notice="تم حذف الصورة"}.onFailure{notice="تعذر حذف الصورة"}
                 pendingInvoicePhotoDelete=null
             }){Text("حذف")}},dismissButton={TextButton(onClick={pendingInvoicePhotoDelete=null}){Text("إلغاء")}})
     }
     val pickInvoicePhoto=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri ->
         val id=invoicePhotoTarget
-        if(uri!=null&&id!=null)runCatching{invoicePhotoStore.add(id,uri)}.onSuccess{
+        if(uri!=null&&id!=null)runCatching{(if(invoicePhotoPending)pendingPhotoStore else invoicePhotoStore).add(id,uri)}.onSuccess{
             invoicePhotoRevision++;notice="تم إرفاق صورة الفاتورة"
         }.onFailure{notice="تعذر حفظ صورة الفاتورة"}
-        invoicePhotoTarget=null
+        invoicePhotoTarget=null;invoicePhotoPending=false
     }
     val captureInvoicePhoto=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){success ->
         val file=invoicePhotoCameraPath?.let{File(it)}
@@ -339,17 +341,17 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         try {
             if(success&&file!=null&&id!=null){
                 val uri=androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".receipts",file)
-                invoicePhotoStore.add(id,uri);invoicePhotoRevision++;notice="تم تصوير الفاتورة وحفظها"
+                (if(invoicePhotoPending)pendingPhotoStore else invoicePhotoStore).add(id,uri);invoicePhotoRevision++;notice="تم تصوير الفاتورة وحفظها"
             }
         }catch(e:Exception){notice="تعذر حفظ صورة الفاتورة"}
-        finally{file?.delete();invoicePhotoCameraPath=null;invoicePhotoTarget=null}
+        finally{file?.delete();invoicePhotoCameraPath=null;invoicePhotoTarget=null;invoicePhotoPending=false}
     }
-    fun addInvoicePhoto(id:String,fromCamera:Boolean){
+    fun addInvoicePhoto(id:String,fromCamera:Boolean,forDraft:Boolean=false){
         if(invoicePhotoTarget!=null)return
         runCatching{
-            require(invoices.any{it.id==id})
-            store.save(sheet);draftStore.save(draft);savedIds=store.ids()
-            invoicePhotoTarget=id
+            if(forDraft){require(id==sheetId);draftStore.save(draft)}
+            else{require(invoices.any{it.id==id});store.save(sheet);draftStore.save(draft);savedIds=store.ids()}
+            invoicePhotoTarget=id;invoicePhotoPending=forDraft
             if(fromCamera){
                 val dir=File(context.cacheDir,"receipt-camera").apply{mkdirs()}
                 val file=File.createTempFile("invoice-", ".jpg", dir)
@@ -357,7 +359,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 captureInvoicePhoto.launch(androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".receipts",file))
             }else pickInvoicePhoto.launch(arrayOf("image/jpeg","image/png","image/webp"))
         }.onFailure{
-            invoicePhotoCameraPath?.let{File(it).delete()};invoicePhotoCameraPath=null;invoicePhotoTarget=null
+            invoicePhotoCameraPath?.let{File(it).delete()};invoicePhotoCameraPath=null;invoicePhotoTarget=null;invoicePhotoPending=false
             notice="تعذر حفظ الكشف أو فتح اختيار صورة الفاتورة"
         }
     }
@@ -648,7 +650,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         consumeNotice()
     }
     var historyCustomer by remember { mutableStateOf<Customer?>(null) }
-    fun hasPendingInvoice() = customer.isNotBlank()||number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank()
+    fun hasPendingInvoice() = customer.isNotBlank()||number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank()||pendingPhotoStore.list(sheetId).isNotEmpty()
     // Preserve an unchanged historical header; new or edited representative codes must be numeric.
     fun validSheetAgentCode():Boolean = isInvoiceDigits(code) || (code.isNotBlank() && sheetId in savedIds && runCatching{store.read(sheetId).agentCode==code}.getOrDefault(false))
     fun saveCurrentSheet(){
@@ -1062,6 +1064,22 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         if (method != PaymentMethod.CASH) OutlinedTextField(reference, { reference = it }, label = { Text("رقم عملية السداد") },modifier=Modifier.fillMaxWidth().focusRequester(referenceFocus).cashEnter(nextNotes),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=if(showNotes)ImeAction.Next else ImeAction.Done),keyboardActions=cashKeyboardActions(nextNotes))
         TextButton(onClick={showNotes=!showNotes}){Text(if(showNotes)"إخفاء الملاحظات" else "+ ملاحظات (اختياري)")}
         if(showNotes)OutlinedTextField(notes,{notes=it},label={Text("الملاحظات")},modifier=Modifier.fillMaxWidth().focusRequester(notesFocus).cashEnter(finishInput),minLines=1,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=cashKeyboardActions(finishInput))
+        val pendingPhotos=remember(sheetId,invoicePhotoRevision){pendingPhotoStore.list(sheetId)}
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            Icon(painterResource(R.drawable.nav_records),contentDescription=null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(20.dp))
+            Text("صورة الفاتورة (اختياري)",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+            if(pendingPhotos.isNotEmpty())Text("("+pendingPhotos.size+")",style=MaterialTheme.typography.labelSmall)
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            OutlinedButton(onClick={finishInput();addInvoicePhoto(sheetId,false,true)},enabled=invoicePhotoTarget==null,modifier=Modifier.weight(1f)){Text("اختيار صورة")}
+            OutlinedButton(onClick={finishInput();addInvoicePhoto(sheetId,true,true)},enabled=invoicePhotoTarget==null,modifier=Modifier.weight(1f)){Text("تصوير")}
+        }
+        pendingPhotos.forEachIndexed{index,file->
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                TextButton(onClick={previewFile=file},modifier=Modifier.weight(1f)){Text("صورة "+(index+1))}
+                TextButton(onClick={pendingInvoicePhotoDelete=Triple(sheetId,file,true)}){Text("إزالة",color=MaterialTheme.colorScheme.error)}
+            }
+        }
         Button(onClick = {
             runCatching {
                 val value = amount.toBigDecimal()
@@ -1073,7 +1091,13 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 require(invoices.none { CatalogSearch.normalize(it.customer.name) == CatalogSearch.normalize(invoice.customer.name) && it.number == invoice.number })
                 val savedCustomer = customerStore.add(invoice.customer.name)
                 customers = customerStore.read()
-                invoices.add(invoice.copy(customer = savedCustomer))
+                val recorded=invoice.copy(customer = savedCustomer)
+                val promoted=pendingPhotoStore.promote(sheetId,recorded.id)
+                try{
+                    draftStore.save(CollectionDraft(sheet.copy(invoices=invoices.toList()+recorded),"","","","",method.name,"",""))
+                    invoices.add(recorded)
+                    if(promoted)invoicePhotoRevision++
+                }catch(e:Exception){if(promoted)pendingPhotoStore.undoPromote(sheetId,recorded.id);throw e}
             }.onSuccess { customer = ""; number = ""; amount = ""; paid = ""; reference = ""; notes = ""; error = "" }
                 .onFailure { error = if(!isInvoiceDigits(number.trim())) "رقم الفاتورة يجب أن يحتوي على أرقام فقط" else "راجع البيانات وتأكد من عدم تكرار الفاتورة" }
         }, modifier = Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)) { Text("إضافة للسجل") }
@@ -1115,7 +1139,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                         invoicePhotos.forEachIndexed{index,file->
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                                 TextButton(onClick={previewFile=file},modifier=Modifier.weight(1f)){Text("عرض صورة "+(index+1))}
-                                TextButton(onClick={pendingInvoicePhotoDelete=invoice.id to file}){Text("حذف الصورة",color=MaterialTheme.colorScheme.error)}
+                                TextButton(onClick={pendingInvoicePhotoDelete=Triple(invoice.id,file,false)}){Text("حذف الصورة",color=MaterialTheme.colorScheme.error)}
                             }
                         }
                         CashDivider()
