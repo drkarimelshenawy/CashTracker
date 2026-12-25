@@ -1,6 +1,13 @@
 package com.cashtracker.app
 
 import android.os.Bundle
+import androidx.activity.compose.BackHandler
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.SystemBarStyle
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
@@ -28,15 +35,25 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF008A55), secondary = Color(0xFF082C50), primaryContainer = Color(0xFFDCF5E8), onPrimaryContainer = Color(0xFF082C50), secondaryContainer = Color(0xFFE1EBF3), tertiary = Color(0xFF006B50), background = Color(0xFFF5F7FA), surface = Color.White, surfaceVariant = Color(0xFFE8EDF1), onSurface = Color(0xFF102B42))) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { CollectionEditor() }
+            val prefs = remember { getSharedPreferences("cashtracker_appearance", MODE_PRIVATE) }
+            var dark by remember { mutableStateOf(prefs.getBoolean("dark", false)) }
+            SideEffect {
+                val style = if(dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT,android.graphics.Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle=style,navigationBarStyle=style)
+            }
+            MaterialTheme(colorScheme=cashColors(dark),typography=cashTypography(),shapes=Shapes(small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(22.dp))) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
+                        CollectionEditor { dark = !dark; prefs.edit().putBoolean("dark",dark).apply() }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun CollectionEditor() {
+private fun CollectionEditor(toggleAppearance:()->Unit) {
     val context = LocalContext.current
     val store = remember(context) { CollectionStore(context) }
     val customerStore = remember(context) { CustomerStore(context) }
@@ -58,9 +75,10 @@ private fun CollectionEditor() {
     var reference by remember { mutableStateOf(initial?.reference ?: "") }
     var paid by remember { mutableStateOf(initial?.paid ?: "") }
     var error by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf(initial?.notes ?: "") }
     val invoices = remember { mutableStateListOf<Invoice>().apply { addAll(initial?.sheet?.invoices.orEmpty()) } }
     val sheet = CollectionSheet(id = sheetId, number = sheetNumber, agentCode = code, agentName = agent, date = date, invoices = invoices.toList())
-    val draft = CollectionDraft(sheet,customer,number,amount,paid,method.name,reference)
+    val draft = CollectionDraft(sheet,customer,number,amount,paid,method.name,reference,notes)
     LaunchedEffect(draft) {
         if (restored.isSuccess) runCatching { draftStore.save(draft) }.onFailure { notice = "تعذر حفظ المسودة" }
     }
@@ -284,79 +302,116 @@ private fun CollectionEditor() {
         exportSheet = null
     }
     var section by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(3) }
-    Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        Surface(color = MaterialTheme.colorScheme.secondary) {
-            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Surface(color = Color.White, shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Image(androidx.compose.ui.res.painterResource(R.drawable.ct_mark), contentDescription = "CashTracker", modifier = Modifier.size(48.dp)) }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("CashTracker", color = Color.White, style = MaterialTheme.typography.titleLarge)
-                    Text("إدارة التحصيل والمبيعات", color = Color(0xFFDCE9F3), style = MaterialTheme.typography.labelMedium)
-                }
-                TextButton(onClick = { section = 5 }, enabled = !cloudBusy) { Text("الإعدادات", color = Color.White) }
-            }
-        }
+    var historyCustomer by remember { mutableStateOf<Customer?>(null) }
+    BackHandler(enabled=section!=3 || cloudBusy) {
+        if(!cloudBusy) { if(section==4&&historyCustomer!=null){historyCustomer=null;section=4}else section=if(section in listOf(2,6,8))5 else 3 }
+    }
+    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        CompactCashHeader(agent, toggleAppearance)
         key(section) {
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).wrapContentWidth(Alignment.CenterHorizontally).widthIn(max=760.dp).fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if(section == 3) {
-            Text("نظرة عامة", style = MaterialTheme.typography.headlineSmall)
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary, contentColor = Color.White)) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("تحصيل الكشف الحالي")
-                    Text(sheet.paid.toPlainString() + " ج.م", style = MaterialTheme.typography.headlineLarge)
-                    Text("الفواتير: " + invoices.size + "   |   المتبقي: " + sheet.remaining.toPlainString())
-                }
+            PageHeading("الرئيسية","كشف توريد النقدية")
+            SectionTitle("ملخص الكشف الحالي")
+            SummaryTiles("إجمالي الفواتير" to sheet.total.toPlainString(),"إجمالي السداد" to sheet.paid.toPlainString(),"المتبقي" to sheet.remaining.toPlainString(),"عدد الفواتير" to invoices.size.toString())
+            if(invoices.isNotEmpty() || customer.isNotBlank() || number.isNotBlank() || amount.isNotBlank() || paid.isNotBlank() || notes.isNotBlank() || reference.isNotBlank()) FormGroup("الكشف قيد العمل") {
+                DetailLine("رقم الكشف",sheetNumber.ifBlank { "غير محدد" })
+                DetailLine("التاريخ",date.toString())
+                Button(onClick={section=0},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("استكمال الكشف")}
             }
-            Button(onClick = { section = 0 }, modifier = Modifier.fillMaxWidth()) { Text("تسجيل تحصيل") }
-            OutlinedButton(onClick = { section = 1 }, modifier = Modifier.fillMaxWidth()) { Text("الكشوف المحفوظة (" + savedIds.size + ")") }
-            OutlinedButton(onClick = { section = 4 }, modifier = Modifier.fillMaxWidth()) { Text("العملاء (" + customers.size + ")") }
-            OutlinedButton(onClick = { section = 2 }, modifier = Modifier.fillMaxWidth()) { Text("النسخ الاحتياطي و Google Drive") }
+            SectionTitle("إجراءات سريعة")
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                ActionTile("تسجيل تحصيل",R.drawable.ht_add,Modifier.weight(1f),true){section=0}
+                ActionTile("الكشوف",R.drawable.nav_records,Modifier.weight(1f)){section=1}
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                ActionTile("العملاء",R.drawable.ht_people,Modifier.weight(1f)){historyCustomer=null;section=4}
+                ActionTile("التقارير",R.drawable.nav_reports,Modifier.weight(1f)){section=7}
+            }
         }
         if(section == 4) {
-            Text("العملاء", style = MaterialTheme.typography.headlineSmall)
-            var query by remember { mutableStateOf("") }
-            OutlinedTextField(query, { query = it }, label = { Text("بحث عن عميل") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-            val matches = if (query.isBlank()) customers else CatalogSearch.matches(customers, query)
-            if (matches.isEmpty()) Text("لا يوجد عملاء مطابقون")
-            matches.forEach { item ->
-                ElevatedCard(onClick = { customer = item.name; section = 0 }, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) { Text(item.name); if(item.code.isNotBlank()) Text(item.code) }
+            val selected=historyCustomer
+            if(selected!=null){
+                PageHeading(selected.name,"سجل العميل في الكشوف المحفوظة")
+                val read=remember(savedIds,selected.id){runCatching{savedIds.map{store.read(it)}}}
+                if(read.isFailure) Text("تعذر قراءة بعض الكشوف؛ لا يمكن عرض إجمالي موثوق.",color=MaterialTheme.colorScheme.error)
+                else {
+                    val rows=read.getOrThrow().flatMap{saved->saved.invoices.filter{it.customer.id==selected.id}.map{saved to it}}.sortedByDescending{it.first.date}
+                    val total=rows.fold(BigDecimal.ZERO){a,r->a+r.second.amount}
+                    val collected=rows.fold(BigDecimal.ZERO){a,r->a+r.second.paid}
+                    SummaryTiles("قيمة الفواتير" to total.toPlainString(),"السداد" to collected.toPlainString(),"المتبقي" to (total-collected).toPlainString(),"الفواتير" to rows.size.toString())
+                    rows.forEach{(saved,inv)->FormGroup("فاتورة "+inv.number){DetailLine("الكشف",saved.number);DetailLine("التاريخ",saved.date.toString());DetailLine("السداد",inv.paid.toPlainString());DetailLine("الحالة",inv.statusArabic)}}
+                    if(rows.isEmpty()) Text("لا توجد فواتير محفوظة لهذا العميل")
                 }
+                Button(onClick={if(customer.isNotBlank() && customer!=selected.name && (number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank())) { notice="أكمل الفاتورة الحالية أولاً" } else { customer=selected.name;historyCustomer=null;section=0 }},modifier=Modifier.fillMaxWidth()){Text("إضافة فاتورة للعميل")}
+                TextButton(onClick={historyCustomer=null}){Text("رجوع")}
+            }else{
+                PageHeading("العملاء","دليل العملاء")
+                var query by remember { mutableStateOf("") }
+                OutlinedTextField(query,{query=it},placeholder={Text("بحث عن عميل")},modifier=Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(16.dp),leadingIcon={Icon(painterResource(R.drawable.ht_search),null)})
+                val matches=if(query.isBlank())customers else CatalogSearch.matches(customers,query)
+                SectionTitle("العملاء ("+matches.size+")")
+                if(matches.isEmpty()) FormGroup("لا يوجد عملاء مطابقون"){Text("يمكن إضافة عميل عند تسجيل فاتورة.")}
+                matches.forEach{item->key(item.id){
+                    Card(onClick={historyCustomer=item},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+                        Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                            CashIconTile(R.drawable.ht_people)
+                            Column(Modifier.weight(1f)){Text(item.name,style=MaterialTheme.typography.titleMedium);if(item.code.isNotBlank())Text(item.code,style=MaterialTheme.typography.bodySmall)}
+                            Text("‹")
+                        }
+                    }
+                }}
             }
         }
         if(section == 5) {
-            Text("الإعدادات", style = MaterialTheme.typography.headlineSmall)
-            OutlinedTextField(agent, { agent = it }, label = { Text("اسم المندوب") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(code, { code = it }, label = { Text("كود المندوب") }, modifier = Modifier.fillMaxWidth())
-            OutlinedButton(onClick = { section = 2 }, modifier = Modifier.fillMaxWidth()) { Text("التخزين والنسخ الاحتياطي") }
-            OutlinedButton(onClick = { section = 6 }, modifier = Modifier.fillMaxWidth()) { Text("حول التطبيق") }
-        }
-        if(section == 6) {
-            Text("CashTracker", style = MaterialTheme.typography.headlineLarge)
-            Text("إدارة التحصيل والمبيعات")
-            Text("الإصدار " + (context.packageManager.getPackageInfo(context.packageName,0).versionName ?: ""))
-            Text("تطبيق مستقل لإدارة كشوف التحصيل والفواتير والإيصالات.")
-        }
-        if(section == 0) {
-        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-            Column(Modifier.padding(16.dp)) {
-                Text("إجمالي التحصيل",style = MaterialTheme.typography.labelLarge)
-                Text(sheet.paid.toPlainString() + " ج.م",style = MaterialTheme.typography.headlineMedium)
-                Text("الفواتير: " + invoices.size + "  |  المتبقي: " + sheet.remaining.toPlainString())
+            SectionTitle("الإعدادات")
+            SettingsGroup("الملف التعريفي"){
+                SettingsRow("بيانات المندوب",R.drawable.ht_person){section=8}
+            }
+            SettingsGroup("الإدارة"){
+                SettingsRow("العملاء",R.drawable.ht_people){historyCustomer=null;section=4}
+                CashDivider()
+                SettingsRow("كشوف التوريد",R.drawable.nav_records){section=1}
+            }
+            SettingsGroup("التخزين"){
+                SettingsRow("النسخ الاحتياطي والاستعادة و Google Drive",R.drawable.ht_storage){section=2}
+            }
+            SettingsGroup("التطبيق"){
+                SettingsRow("المظهر الفاتح والداكن",R.drawable.nav_settings){toggleAppearance()}
+                CashDivider()
+                SettingsRow("حول التطبيق",R.drawable.ht_info){section=6}
             }
         }
-        ElevatedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("بيانات كشف التحصيل",style = MaterialTheme.typography.titleMedium)
+        if(section == 8){
+            PageHeading("بيانات المندوب","بيانات الكشف الجاري")
+            FormGroup("الاسم والكود"){
+                OutlinedTextField(agent,{agent=it},label={Text("اسم المندوب")},modifier=Modifier.fillMaxWidth())
+                OutlinedTextField(code,{code=it},label={Text("كود المندوب")},modifier=Modifier.fillMaxWidth())
+            }
+            Button(onClick={runCatching{draftStore.save(draft)}.onSuccess{section=5}.onFailure{notice="تعذر الحفظ"}},modifier=Modifier.fillMaxWidth()){Text("حفظ")}
+        }
+        if(section == 6) {
+            Image(painterResource(R.drawable.ct_mark),"CashTracker",Modifier.size(80.dp))
+            PageHeading("CashTracker","إدارة التحصيل والمبيعات")
+            FormGroup("معلومات التطبيق"){
+                DetailLine("الإصدار",context.packageManager.getPackageInfo(context.packageName,0).versionName?:"")
+                Text("تطبيق مستقل لإدارة كشوف التحصيل والفواتير والإيصالات.")
+            }
+            TextButton(onClick={section=5}){Text("رجوع")}
+        }
+        if(section == 7){
+            CashReports(savedIds,store)
+        }
+        if(section == 0) {
+        PageHeading("كشف توريد نقدية","إضافة الفواتير والمدفوعات")
+        SummaryTiles("إجمالي الفواتير" to sheet.total.toPlainString(),"السداد" to sheet.paid.toPlainString(),"المتبقي" to sheet.remaining.toPlainString(),"الفواتير" to invoices.size.toString())
+        FormGroup("بيانات كشف التوريد") {
         OutlinedTextField(agent, { agent = it }, label = { Text("اسم المندوب") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(code, { code = it }, label = { Text("كود المندوب") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(sheetNumber, { sheetNumber = it }, label = { Text("رقم الكشف") }, modifier = Modifier.fillMaxWidth())
-        Text("التاريخ: " + sheet.date.toString(), style = MaterialTheme.typography.bodyMedium)
+        DateField("التاريخ",date.toString(),{date=LocalDate.parse(it)},true)
         }
-        }
-        ElevatedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("إضافة فاتورة وتحصيل", style = MaterialTheme.typography.titleMedium)
+        FormGroup("إضافة فاتورة وتحصيل") {
         OutlinedTextField(customer, { customer = it }, label = { Text("اسم العميل") }, modifier = Modifier.fillMaxWidth())
         if (customer.isNotBlank()) {
             CatalogSearch.matches(customers, customer).filter { it.name != customer }.take(5).forEach { match ->
@@ -378,32 +433,33 @@ private fun CollectionEditor() {
                 }) })
             }
         }
-        if (method != PaymentMethod.CASH) OutlinedTextField(reference, { reference = it }, label = { Text("رقم عملية السداد") })
+        if (method != PaymentMethod.CASH) OutlinedTextField(reference, { reference = it }, label = { Text("رقم عملية السداد") },modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(notes,{notes=it},label={Text("الملاحظات")},modifier=Modifier.fillMaxWidth(),minLines=2)
         Button(onClick = {
             runCatching {
                 val value = amount.toBigDecimal()
                 val payment = if (paid.isBlank()) BigDecimal.ZERO else paid.toBigDecimal()
                 require(payment.signum() >= 0)
                 val invoice = Invoice(customer = Customer(name = customer.trim()), number = number.trim(), amount = value,
-                    payments = if (payment.signum() == 0) emptyList() else listOf(Payment(amount = payment, method = method, reference = reference.trim())))
+                    payments = if (payment.signum() == 0) emptyList() else listOf(Payment(amount = payment, method = method, reference = if(method==PaymentMethod.CASH) "" else reference.trim())), notes=notes.trim())
                 require(invoices.none { CatalogSearch.normalize(it.customer.name) == CatalogSearch.normalize(invoice.customer.name) && it.number == invoice.number })
                 val savedCustomer = customerStore.add(invoice.customer.name)
                 customers = customerStore.read()
                 invoices.add(invoice.copy(customer = savedCustomer))
-            }.onSuccess { customer = ""; number = ""; amount = ""; paid = ""; reference = ""; error = "" }
+            }.onSuccess { customer = ""; number = ""; amount = ""; paid = ""; reference = ""; notes = ""; error = "" }
                 .onFailure { error = "راجع البيانات وتأكد من عدم تكرار الفاتورة" }
         }, modifier = Modifier.fillMaxWidth()) { Text("إضافة فاتورة") }
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
         }
-        }
         Text("الفواتير المسجلة (" + invoices.size + ")", style = MaterialTheme.typography.titleMedium)
         if (invoices.isEmpty()) Text("لم تتم إضافة فواتير إلى الكشف بعد", style = MaterialTheme.typography.bodyMedium)
-        invoices.forEach { invoice ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(invoice.customer.name + " — " + invoice.number)
-                    Text("القيمة: " + invoice.amount.toPlainString() + " | السداد: " + invoice.paid.toPlainString())
-                    Text(invoice.statusArabic)
+        invoices.forEach { invoice -> key(invoice.id) {
+            FormGroup(invoice.customer.name + " — " + invoice.number) {
+                    DetailLine("قيمة الفاتورة",invoice.amount.toPlainString())
+                    DetailLine("السداد",invoice.paid.toPlainString())
+                    DetailLine("الحالة",invoice.statusArabic)
+                    if(invoice.notes.isNotBlank())DetailLine("الملاحظات",invoice.notes)
+                    CashDivider()
                     invoice.payments.forEach { p -> Text(p.amount.toPlainString() + " — " + when(p.method) { PaymentMethod.CASH -> "نقدي"; PaymentMethod.FAWRY -> "فوري"; PaymentMethod.OTHER -> "أخرى" } + " " + p.reference) }
                     invoice.payments.forEach { p -> Row { TextButton(onClick = { editPayment = invoice.id to p }) { Text("تعديل دفعة " + p.amount.toPlainString()) }; TextButton(onClick = { pendingDelete = invoice.id to p.id }) { Text("حذف الدفعة") } } }
                     TextButton(onClick = { editInvoice = invoice }) { Text("تعديل الفاتورة") }
@@ -439,20 +495,22 @@ private fun CollectionEditor() {
                 }
             }
         }
-        HorizontalDivider()
-        Text("إجمالي الفواتير: " + sheet.total.toPlainString())
-        Text("إجمالي السداد: " + sheet.paid.toPlainString())
-        Text("المتبقي: " + sheet.remaining.toPlainString())
+        FormGroup("الإجماليات"){
+            DetailLine("إجمالي الفواتير",sheet.total.toPlainString())
+            DetailLine("إجمالي السداد",sheet.paid.toPlainString())
+            DetailLine("المتبقي",sheet.remaining.toPlainString())
+        }
         Button(onClick = {
             runCatching { require(agent.isNotBlank() && code.isNotBlank()); store.save(sheet) }
                 .onSuccess { savedIds = store.ids(); notice = "تم حفظ الكشف" }
                 .onFailure { notice = "تعذر الحفظ، راجع البيانات" }
-        }) { Text("حفظ الكشف") }
-        Row { Checkbox(checked = includeReceipts, onCheckedChange = { includeReceipts = it }); Text("إضافة الإيصالات إلى ملف PDF") }
+        },modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)) { Text("حفظ الكشف") }
+        FormGroup("كشف التوريد والطباعة"){
+        Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(checked = includeReceipts, onCheckedChange = { includeReceipts = it }); Text("إضافة الإيصالات إلى ملف PDF") }
         OutlinedButton(onClick = {
             exportSheet = sheet
             export.launch("CashTracker-" + sheet.date + ".pdf")
-        }, enabled = invoices.isNotEmpty() && agent.isNotBlank() && code.isNotBlank()) { Text("تصدير كشف A4") }
+        }, enabled = invoices.isNotEmpty() && agent.isNotBlank() && code.isNotBlank(),modifier=Modifier.fillMaxWidth()) { Text("تصدير كشف A4") }
         OutlinedButton(onClick = {
             runCatching {
                 val attachments = if (includeReceipts) sheet.invoices.flatMap { invoice ->
@@ -462,14 +520,16 @@ private fun CollectionEditor() {
                 } else emptyList()
                 CollectionPrint.start(context,sheet,attachments)
             }.onFailure { notice = "تعذر تجهيز الكشف للطباعة" }
-        }, enabled = invoices.isNotEmpty() && agent.isNotBlank() && code.isNotBlank()) { Text("طباعة الكشف مباشرة") }
+        }, enabled = invoices.isNotEmpty() && agent.isNotBlank() && code.isNotBlank(),modifier=Modifier.fillMaxWidth()) { Text("طباعة الكشف مباشرة") }
+        }
         }
         if(section == 1) {
-        Text("الكشوف المحفوظة",style = MaterialTheme.typography.titleLarge)
+        PageHeading("الكشوف المحفوظة","سجل كشوف التوريد")
         OutlinedButton(onClick = {
-            runCatching { store.save(sheet) }.onSuccess {
+            if(customer.isNotBlank()||number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank()){notice="أكمل الفاتورة الحالية أولاً";return@OutlinedButton}
+            runCatching { if(invoices.isNotEmpty()||sheetNumber.isNotBlank())store.save(sheet) }.onSuccess {
                 savedIds = store.ids(); sheetId = UUID.randomUUID().toString(); sheetNumber = ""; date = LocalDate.now()
-                invoices.clear(); customer = ""; number = ""; amount = ""; paid = ""; reference = ""
+                invoices.clear(); customer = ""; number = ""; amount = ""; paid = ""; reference = ""; notes = ""
                 notice = "تم حفظ الكشف السابق وفتح كشف جديد"; section = 0
             }.onFailure { notice = "تعذر حفظ الكشف السابق" }
         }) { Text("حفظ وفتح كشف جديد") }
@@ -490,14 +550,17 @@ private fun CollectionEditor() {
         var sheetQuery by remember { mutableStateOf("") }
         OutlinedTextField(sheetQuery, { sheetQuery = it }, label = { Text("بحث برقم الكشف أو التاريخ أو المندوب") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         if (savedIds.isEmpty()) Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(20.dp)) { Text("لا توجد كشوف محفوظة", style = MaterialTheme.typography.titleMedium); Text("سجل التحصيل واحفظ الكشف ليظهر هنا.") } }
-        savedIds.forEach { id ->
-            val saved = runCatching { store.read(id) }.getOrNull()
-            if (saved != null && (sheetQuery.isBlank() || (saved.number + " " + saved.date + " " + saved.agentName).contains(sheetQuery.trim(), ignoreCase = true))) {
-            ElevatedCard(modifier = Modifier.fillMaxWidth(), onClick = {
-                runCatching { store.save(sheet); store.read(id) }.onSuccess { old ->
+        val reads=remember(savedIds){savedIds.map{it to runCatching{store.read(it)}}}
+        if(reads.any{it.second.isFailure})Text("تعذر قراءة بعض الكشوف",color=MaterialTheme.colorScheme.error)
+        val visible=reads.mapNotNull{(id,result)->result.getOrNull()?.let{id to it}}.filter{(_,saved)->sheetQuery.isBlank()||(saved.number+" "+saved.date+" "+saved.agentName).contains(sheetQuery.trim(),ignoreCase=true)}.sortedByDescending{it.second.date}
+        if(visible.isEmpty()&&savedIds.isNotEmpty())Text("لا توجد نتائج")
+        visible.forEach { (id,saved) ->
+            Card(modifier = Modifier.fillMaxWidth(), colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface), onClick = {
+                if(customer.isNotBlank()||number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank()){notice="أكمل الفاتورة الحالية قبل فتح كشف آخر";return@Card}
+                runCatching { if(invoices.isNotEmpty()||sheetNumber.isNotBlank())store.save(sheet); store.read(id) }.onSuccess { old ->
                     sheetId = old.id; sheetNumber = old.number; date = old.date
                     agent = old.agentName; code = old.agentCode
-                    invoices.clear(); invoices.addAll(old.invoices); customer = ""; number = ""; amount = ""; paid = ""; reference = ""; notice = "تم فتح الكشف"; section = 0
+                    invoices.clear(); invoices.addAll(old.invoices); customer = ""; number = ""; amount = ""; paid = ""; reference = ""; notes = ""; notice = "تم فتح الكشف"; section = 0
                 }.onFailure { notice = "تعذر قراءة الكشف" }
             }) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("كشف رقم " + saved.number.ifBlank { "—" }, style = MaterialTheme.typography.titleMedium)
@@ -505,17 +568,22 @@ private fun CollectionEditor() {
                 Text("السداد: " + saved.paid.toPlainString() + " ج.م", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleLarge)
                 Text("الفواتير: " + saved.invoices.size + " | المتبقي: " + saved.remaining.toPlainString())
             } }
-            }
         }
         Text("احفظ التعديلات قبل فتح كشف آخر")
         }
         if(notice.isNotBlank()) Text(notice)
         }
         }
-        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-            listOf(Triple(3,"⌂","الرئيسية"),Triple(0,"+","التحصيل"),Triple(1,"▤","الكشوف"),Triple(4,"●","العملاء"),Triple(5,"⚙","الإعدادات")).forEach { (id,symbol,label) ->
-                NavigationBarItem(selected = section == id, onClick = { section = id }, enabled = !cloudBusy, icon = { Text(symbol, style = MaterialTheme.typography.titleLarge) }, label = { Text(label, style = MaterialTheme.typography.labelSmall) })
+        if(section in listOf(3,1,7,5)){
+            NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp) {
+                listOf(Triple(3,R.drawable.nav_home,"الرئيسية"),Triple(1,R.drawable.nav_records,"الكشوف"),Triple(7,R.drawable.nav_reports,"التقارير"),Triple(5,R.drawable.nav_settings,"الإعدادات")).forEach{(id,asset,label)->
+                    NavigationBarItem(selected=section==id,onClick={section=id},enabled=!cloudBusy,
+                        colors=NavigationBarItemDefaults.colors(selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary,indicatorColor=MaterialTheme.colorScheme.primaryContainer,unselectedIconColor=MaterialTheme.colorScheme.onSurfaceVariant,unselectedTextColor=MaterialTheme.colorScheme.onSurfaceVariant),
+                        icon={Icon(painterResource(asset),null,Modifier.size(24.dp))},label={Text(label,maxLines=1,style=MaterialTheme.typography.labelSmall)})
+                }
             }
+        }else if(!cloudBusy){
+            TextButton(onClick={if(section==4&&historyCustomer!=null)historyCustomer=null else section=if(section in listOf(2,6,8))5 else 3},modifier=Modifier.fillMaxWidth()){Text("رجوع")}
         }
     }
 }
