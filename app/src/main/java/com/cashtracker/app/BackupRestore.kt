@@ -24,7 +24,8 @@ object BackupRestore {
                     require(!entry.isDirectory && seen.add(name) && seen.size <= 10000)
                     require(name in setOf("cashtracker-version.txt","customers.json","active-draft.json") ||
                         name.matches(Regex("collections/[A-Za-z0-9-]{1,80}\\.json")) ||
-                        name.matches(Regex("receipts/[A-Za-z0-9-]{1,80}/[A-Za-z0-9_.-]{1,180}")))
+                        name.matches(Regex("receipts/[A-Za-z0-9-]{1,80}/[A-Za-z0-9_.-]{1,180}")) ||
+                        name.matches(Regex("invoice-photos/[A-Za-z0-9-]{1,80}/[a-f0-9]{64}\\.(jpg|png|webp)")))
                     val file = File(stage,name)
                     require(file.canonicalPath.startsWith(stage.canonicalPath + File.separator))
                     file.parentFile?.mkdirs()
@@ -52,6 +53,19 @@ object BackupRestore {
                         val j = JSONObject(file.readText())
                         CollectionStore.decode(j.getJSONObject("sheet"))
                         listOf("customer","invoice","amount","paid","method","reference").forEach { j.getString(it) }
+                    }
+                    name.startsWith("invoice-photos/") -> {
+                        require(file.length() in 1..(25L*1024*1024))
+                        val md=java.security.MessageDigest.getInstance("SHA-256")
+                        file.inputStream().use{input->
+                            val buffer=ByteArray(65536)
+                            while(true){val n=input.read(buffer);if(n<0)break;md.update(buffer,0,n)}
+                        }
+                        val hash=md.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
+                        require(hash==file.nameWithoutExtension)
+                        val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                        android.graphics.BitmapFactory.decodeFile(file.path,bounds)
+                        require(bounds.outWidth>0&&bounds.outHeight>0)
                     }
                     name == "customers.json" -> {
                         val a = JSONArray(file.readText())

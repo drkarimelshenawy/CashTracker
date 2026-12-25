@@ -114,6 +114,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         if (restored.isSuccess) runCatching { draftStore.save(draft) }.onFailure { notice = "تعذر حفظ المسودة" }
     }
     val receiptStore = remember(context) { ReceiptStore(context) }
+    val invoicePhotoStore = remember(context) { ReceiptStore(context, invoicePhotos=true) }
     var receiptPayment by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var editInvoice by remember { mutableStateOf<Invoice?>(null) }
     editInvoice?.let { old ->
@@ -123,7 +124,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         var editError by remember(old.id) { mutableStateOf("") }
         AlertDialog(onDismissRequest = { editInvoice = null }, title = { Text("تعديل الفاتورة") },
             text = { Column {
-                OutlinedTextField(editedNumber,{ editedNumber = it },label = { Text("رقم الفاتورة") })
+                OutlinedTextField(editedNumber,{ editedNumber = invoiceDigits(it) },label = { Text("رقم الفاتورة") },singleLine=true,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
                 OutlinedTextField(editedAmount,{ editedAmount = it },label = { Text("قيمة الفاتورة") })
                 OutlinedTextField(editedNotes,{ editedNotes = it },label = { Text("الملاحظات") })
                 Text(editError)
@@ -131,7 +132,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 runCatching {
                     val i = invoices.indexOfFirst { it.id == old.id }; require(i >= 0)
                     val current = invoices[i]
-                    val updated = current.copy(number = editedNumber.trim(),amount = editedAmount.toBigDecimal(),notes = editedNotes.trim())
+                    val editedId=editedNumber.trim()
+                    require(editedId==current.number||isInvoiceDigits(editedId))
+                    val updated = current.copy(number = if(editedId==current.number)current.number else invoiceDigits(editedId),amount = editedAmount.toBigDecimal(),notes = editedNotes.trim())
                     require(invoices.none { it.id != updated.id && it.customer.id == updated.customer.id && it.number == updated.number })
                     invoices[i] = updated
                 }.onSuccess { editInvoice = null }.onFailure { editError = "راجع البيانات أو رقم الفاتورة المكرر" }
@@ -241,6 +244,53 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         } catch(e: Exception) { notice = "تعذر حفظ صورة الإيصال" }
         finally { file?.delete(); cameraPath = null; receiptPayment = null }
     }
+    var invoicePhotoTarget by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var invoicePhotoCameraPath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var invoicePhotoRevision by remember { mutableIntStateOf(0) }
+    var pendingInvoicePhotoDelete by remember { mutableStateOf<Pair<String,File>?>(null) }
+    pendingInvoicePhotoDelete?.let { (invoiceId,file) ->
+        AlertDialog(onDismissRequest={pendingInvoicePhotoDelete=null},title={Text("حذف صورة الفاتورة؟")},
+            text={Text("سيتم إزالة هذه الصورة فقط؛ الفاتورة ومبالغ السداد محفوظة.")},
+            confirmButton={TextButton(onClick={
+                runCatching{invoicePhotoStore.remove(invoiceId,file)}.onSuccess{invoicePhotoRevision++;notice="تم حذف الصورة"}.onFailure{notice="تعذر حذف الصورة"}
+                pendingInvoicePhotoDelete=null
+            }){Text("حذف")}},dismissButton={TextButton(onClick={pendingInvoicePhotoDelete=null}){Text("إلغاء")}})
+    }
+    val pickInvoicePhoto=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri ->
+        val id=invoicePhotoTarget
+        if(uri!=null&&id!=null)runCatching{invoicePhotoStore.add(id,uri)}.onSuccess{
+            invoicePhotoRevision++;notice="تم إرفاق صورة الفاتورة"
+        }.onFailure{notice="تعذر حفظ صورة الفاتورة"}
+        invoicePhotoTarget=null
+    }
+    val captureInvoicePhoto=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){success ->
+        val file=invoicePhotoCameraPath?.let{File(it)}
+        val id=invoicePhotoTarget
+        try {
+            if(success&&file!=null&&id!=null){
+                val uri=androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".receipts",file)
+                invoicePhotoStore.add(id,uri);invoicePhotoRevision++;notice="تم تصوير الفاتورة وحفظها"
+            }
+        }catch(e:Exception){notice="تعذر حفظ صورة الفاتورة"}
+        finally{file?.delete();invoicePhotoCameraPath=null;invoicePhotoTarget=null}
+    }
+    fun addInvoicePhoto(id:String,fromCamera:Boolean){
+        if(invoicePhotoTarget!=null)return
+        runCatching{
+            require(invoices.any{it.id==id})
+            store.save(sheet);draftStore.save(draft);savedIds=store.ids()
+            invoicePhotoTarget=id
+            if(fromCamera){
+                val dir=File(context.cacheDir,"receipt-camera").apply{mkdirs()}
+                val file=File.createTempFile("invoice-", ".jpg", dir)
+                invoicePhotoCameraPath=file.absolutePath
+                captureInvoicePhoto.launch(androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".receipts",file))
+            }else pickInvoicePhoto.launch(arrayOf("image/jpeg","image/png","image/webp"))
+        }.onFailure{
+            invoicePhotoCameraPath?.let{File(it).delete()};invoicePhotoCameraPath=null;invoicePhotoTarget=null
+            notice="تعذر حفظ الكشف أو فتح اختيار صورة الفاتورة"
+        }
+    }
     var backupPassword by remember { mutableStateOf("") }
     var cloudBusy by remember { mutableStateOf(false) }
     var cloudRestore by remember { mutableStateOf(false) }
@@ -328,7 +378,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         val snapshot = exportSheet
         if (uri != null && snapshot != null) {
             runCatching {
-                val bytes = java.io.ByteArrayOutputStream().also { CollectionSheetPdf.write(snapshot, it, receipts = if (exportIncludeReceipts) snapshot.invoices.flatMap { invoice -> invoice.payments.flatMap { payment -> receiptStore.list(payment.id).map { file -> (invoice.customer.name + " — " + invoice.number + " — " + payment.reference) to file } } } else emptyList()) }.toByteArray()
+                val bytes = java.io.ByteArrayOutputStream().also { CollectionSheetPdf.write(context, snapshot, it, receipts = if (exportIncludeReceipts) snapshot.invoices.flatMap { invoice -> invoice.payments.flatMap { payment -> receiptStore.list(payment.id).map { file -> (invoice.customer.name + " — " + invoice.number + " — " + payment.reference) to file } } } else emptyList()) }.toByteArray()
                 requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
             }.onSuccess { notice = "تم تصدير PDF" }.onFailure { notice = "تعذر تصدير PDF، راجع طول البيانات" }
         }
@@ -554,10 +604,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 customer = saved.name
             }.onFailure { error = "تعذر إضافة العميل، راجع الاسم" }.getOrNull()
         })
-        OutlinedTextField(number, { number = it }, label = { Text("رقم الفاتورة") }, modifier = Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(12.dp))
+        OutlinedTextField(number, { number = invoiceDigits(it) }, label = { Text("رقم الفاتورة") }, modifier = Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(12.dp),keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(amount, { amount = it }, label = { Text("قيمة الفاتورة") }, modifier = Modifier.weight(1f), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), singleLine = true)
-        OutlinedTextField(paid, { paid = it }, label = { Text("السداد") }, modifier = Modifier.weight(1f), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), singleLine = true)
+        OutlinedTextField(paid, { paid = it }, label = { Text("تم السداد") }, modifier = Modifier.weight(1f), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal), singleLine = true)
         }
         Text("طريقة السداد", style = MaterialTheme.typography.labelLarge)
         Row {
@@ -577,8 +627,8 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         val pendingPaid=if(paid.isBlank())BigDecimal.ZERO else paid.toBigDecimalOrNull()
         if(pendingValue!=null&&pendingPaid!=null)Surface(shape=RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.primaryContainer){
             Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically){
-                Text("المتبقي من الفاتورة",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
-                Text(cashMoney(pendingValue-pendingPaid),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.onPrimaryContainer)
+                Text("حالة السداد",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+                Text(paymentStatusText(pendingValue,pendingPaid),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.onPrimaryContainer)
             }
         }
         Button(onClick = {
@@ -586,14 +636,15 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 val value = amount.toBigDecimal()
                 val payment = if (paid.isBlank()) BigDecimal.ZERO else paid.toBigDecimal()
                 require(payment.signum() >= 0)
-                val invoice = Invoice(customer = Customer(name = customer.trim()), number = number.trim(), amount = value,
+                require(isInvoiceDigits(number.trim()))
+                val invoice = Invoice(customer = Customer(name = customer.trim()), number = invoiceDigits(number), amount = value,
                     payments = if (payment.signum() == 0) emptyList() else listOf(Payment(amount = payment, method = method, reference = if(method==PaymentMethod.CASH) "" else reference.trim())), notes=notes.trim())
                 require(invoices.none { CatalogSearch.normalize(it.customer.name) == CatalogSearch.normalize(invoice.customer.name) && it.number == invoice.number })
                 val savedCustomer = customerStore.add(invoice.customer.name)
                 customers = customerStore.read()
                 invoices.add(invoice.copy(customer = savedCustomer))
             }.onSuccess { customer = ""; number = ""; amount = ""; paid = ""; reference = ""; notes = ""; error = "" }
-                .onFailure { error = "راجع البيانات وتأكد من عدم تكرار الفاتورة" }
+                .onFailure { error = if(!isInvoiceDigits(number.trim())) "رقم الفاتورة يجب أن يحتوي على أرقام فقط" else "راجع البيانات وتأكد من عدم تكرار الفاتورة" }
         }, modifier = Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)) { Text("إضافة للسجل") }
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
         }
@@ -606,6 +657,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         if(invoiceRows.isEmpty()&&invoices.isNotEmpty())Text("لا توجد فواتير مطابقة",style=MaterialTheme.typography.bodySmall)
         invoiceRows.forEach { invoice -> key(invoice.id) {
             val expanded=expandedInvoice==invoice.id
+            val invoicePhotos=remember(invoice.id,invoicePhotoRevision){invoicePhotoStore.list(invoice.id)}
             Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
                 Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -620,8 +672,23 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                         CompactCashMetric("السداد",cashMoney(invoice.paid),Modifier.weight(1f),MaterialTheme.colorScheme.primary)
                         CompactCashMetric("المتبقي",cashMoney(invoice.amount-invoice.paid),Modifier.weight(1f))
                     }
-                    TextButton(onClick={expandedInvoice=if(expanded)null else invoice.id}){Text(if(expanded)"إخفاء الدفعات والإيصالات" else "الدفعات والإيصالات والتفاصيل")}
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        TextButton(onClick={addInvoicePhoto(invoice.id,false)},enabled=invoicePhotoTarget==null){Text("إرفاق صورة فاتورة")}
+                        TextButton(onClick={addInvoicePhoto(invoice.id,true)},enabled=invoicePhotoTarget==null){Text("تصوير")}
+                        if(invoicePhotos.isNotEmpty())TextButton(onClick={expandedInvoice=invoice.id}){Text("الصور ("+invoicePhotos.size+")")}
+                    }
+                    TextButton(onClick={expandedInvoice=if(expanded)null else invoice.id}){Text(if(expanded)"إخفاء التفاصيل" else "الدفعات والإيصالات والتفاصيل")}
                     if(expanded){
+                    if(invoicePhotos.isNotEmpty()){
+                        SectionTitle("صور الفاتورة")
+                        invoicePhotos.forEachIndexed{index,file->
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                TextButton(onClick={previewFile=file},modifier=Modifier.weight(1f)){Text("عرض صورة "+(index+1))}
+                                TextButton(onClick={pendingInvoicePhotoDelete=invoice.id to file}){Text("حذف الصورة",color=MaterialTheme.colorScheme.error)}
+                            }
+                        }
+                        CashDivider()
+                    }
                     DetailLine("الحالة",invoice.statusArabic)
                     if(invoice.notes.isNotBlank())DetailLine("الملاحظات",invoice.notes)
                     CashDivider()

@@ -17,7 +17,7 @@ object CollectionPrint {
     fun start(context: Context, sheet: CollectionSheet, receipts: List<Pair<String,File>>) {
         val file = File.createTempFile("collection-", ".pdf", context.cacheDir)
         try {
-            file.outputStream().use { CollectionSheetPdf.write(sheet,it,receipts = receipts) }
+            file.outputStream().use { CollectionSheetPdf.write(context,sheet,it,receipts = receipts) }
             val count = ReceiptPreview.pageCount(file)
             val manager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
             manager.print("CashTracker", object : PrintDocumentAdapter() {

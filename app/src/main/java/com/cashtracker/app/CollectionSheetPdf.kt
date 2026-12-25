@@ -8,65 +8,97 @@ import java.io.OutputStream
 import java.io.File
 
 object CollectionSheetPdf {
-    const val ROWS = 20
-    fun write(sheet: CollectionSheet, output: OutputStream, logo: Bitmap? = null, receipts: List<Pair<String, File>> = emptyList()) {
+    const val ROWS = MediterraneoTemplate.ROWS
+
+    /** Both export and Android print must use the actual bundled company logo and print fonts. */
+    fun write(context: android.content.Context, sheet: CollectionSheet, output: OutputStream, receipts: List<Pair<String, File>> = emptyList()) {
+        val logo = requireNotNull(BitmapFactory.decodeResource(context.resources, R.drawable.mediterraneo_logo)) { "Company logo missing" }
+        try {
+            writeForm(sheet, output, logo, context.resources.getFont(R.font.noto_sans_arabic_regular), context.resources.getFont(R.font.noto_sans_arabic_bold), receipts)
+        } finally { logo.recycle() }
+    }
+
+    private fun writeForm(sheet: CollectionSheet, output: OutputStream, logo: Bitmap, regular: Typeface, bold: Typeface, receipts: List<Pair<String, File>>) {
         val pages = sheet.pages(ROWS)
         val doc = PdfDocument()
+        val t = MediterraneoTemplate
         try {
             pages.forEachIndexed { index, rows ->
                 val page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, index + 1).create())
                 val c = page.canvas
+                c.drawColor(Color.WHITE)
                 c.scale(595f / 210f, 842f / 297f)
-                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; strokeWidth = .22f }
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; strokeWidth = .28f }
                 fun line(x: Float, y: Float, x2: Float, y2: Float) { c.drawLine(x,y,x2,y2,p) }
-                fun text(value: String, left: Float, top: Float, width: Float, height: Float, size: Float = 3.3f) {
+                fun text(value: String, left: Float, top: Float, width: Float, height: Float, size: Float = 3.7f, strong: Boolean = false,
+                         align: Layout.Alignment = Layout.Alignment.ALIGN_CENTER, maxLines: Int = 1, direction: TextDirectionHeuristic = TextDirectionHeuristics.FIRSTSTRONG_RTL) {
+                    if(value.isEmpty())return
                     c.save()
                     c.clipRect(left,top,left+width,top+height)
-                    // Render at a larger logical resolution for reliable Arabic shaping.
                     c.translate(left,top); c.scale(.1f,.1f)
-                    val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = size*10; typeface = Typeface.DEFAULT }
-                    val w = (width*10).toInt().coerceAtLeast(1)
-                    val h = height*10
-                    fun layout() = StaticLayout.Builder.obtain(value,0,value.length,tp,w)
-                        .setAlignment(Layout.Alignment.ALIGN_CENTER).setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_RTL)
+                    val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.BLACK; textSize=size*10; typeface=if(strong)bold else regular }
+                    val w=(width*10).toInt().coerceAtLeast(1)
+                    val h=height*10
+                    fun layout()=StaticLayout.Builder.obtain(value,0,value.length,tp,w)
+                        .setAlignment(align).setTextDirection(direction)
                         .setIncludePad(false).build()
-                    var l = layout()
-                    while ((l.lineCount > 1 || l.height > h) && tp.textSize > 18f) { tp.textSize -= 1; l = layout() }
-                    require(l.lineCount <= 1 && l.height <= h) { "Text exceeds print cell: " + value.take(20) }
-                    c.translate(0f,(h-l.height)/2f); l.draw(c); c.restore()
+                    var l=layout()
+                    while((l.lineCount>maxLines||l.height>h)&&tp.textSize>22f){tp.textSize-=1f;l=layout()}
+                    require(l.lineCount<=maxLines&&l.height<=h){"Text exceeds print cell"}
+                    c.translate(0f,(h-l.height)/2f);l.draw(c);c.restore()
                 }
-                if (logo != null) c.drawBitmap(logo,null,RectF(132f,25f,194f,43f),p)
-                else text("Mediterraneo",132f,25f,62f,13f,6f)
-                text("كشف توريد نقدية رقم " + sheet.number,45f,44f,120f,8f,4f)
-                text("كود المندوب: " + sheet.agentCode,100f,55f,94f,7f)
-                text("الاسم: " + sheet.agentName,100f,63f,94f,7f)
-                text("التاريخ: " + sheet.date,100f,71f,94f,7f)
-                text((index+1).toString() + " / " + pages.size,16f,63f,35f,7f)
-                val xs = floatArrayOf(15f,69f,95f,120f,145f,185f,195f)
-                val top = 80f; val header = 11f; val rowHeight = 8f
-                val bottom = top+header+ROWS*rowHeight
-                xs.forEach { line(it,top,it,bottom) }
+
+                // Crop only the white margins of the exact owner-supplied logo.
+                // Source logo is an untouched 1536 x 1086 WebP; aspect ratio is retained.
+                val src=Rect(286,425,1250,666)
+                require(logo.width==1536&&logo.height==1086){"Unexpected company logo dimensions"}
+                val logoLeft=134.5f
+                val logoRight=194.5f
+                val logoTop=25.5f
+                val logoHeight=(logoRight-logoLeft)*src.height()/src.width()
+                c.drawBitmap(logo,src,RectF(logoLeft,logoTop,logoRight,logoTop+logoHeight),Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+
+                text("كشف توريد نقدية رقم "+sheet.number.ifBlank{"................"},43f,43.3f,124f,9f,4.6f,true)
+                text("كود المندوب: "+sheet.agentCode.ifBlank{"................"},100f,54.8f,94.5f,7.6f,3.8f,false,Layout.Alignment.ALIGN_NORMAL)
+                text("الاسم: "+sheet.agentName.ifBlank{"........................"},100f,62.4f,94.5f,7.6f,3.8f,false,Layout.Alignment.ALIGN_NORMAL)
+                val date=sheet.date.format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy",java.util.Locale.ROOT))
+                text("التاريخ:",180f,70f,14.5f,7.6f,3.8f,false,Layout.Alignment.ALIGN_NORMAL)
+                text(date,126f,70f,53.5f,7.6f,3.8f,false,Layout.Alignment.ALIGN_OPPOSITE,1,TextDirectionHeuristics.LTR)
+                if(pages.size>1)text((index+1).toString()+" / "+pages.size,15f,63f,30f,7f,3.3f)
+
+                val xs=t.columns()
+                val top=t.TOP
+                val header=t.HEADER
+                val rowHeight=t.ROW_HEIGHT
+                val bottom=t.BOTTOM
+                xs.forEach{line(it,top,it,bottom)}
                 line(xs.first(),top,xs.last(),top)
                 line(xs.first(),top+header,xs.last(),top+header)
-                val headers = listOf("الملاحظات","السداد","قيمة الفاتورة","رقم الفاتورة","اسم العميل","م")
-                headers.forEachIndexed { i,v -> text(v,xs[i]+.5f,top,xs[i+1]-xs[i]-1f,header) }
-                repeat(ROWS) { r ->
-                    val y = top+header+r*rowHeight
-                    if(r>0) {
-                        p.pathEffect = DashPathEffect(floatArrayOf(.6f,.7f),0f)
-                        line(xs.first(),y,xs.last(),y); p.pathEffect = null
+                val headers=listOf("ملاحظات","السداد","قيمة الفاتورة","رقم الفاتورة","اسم العميل","م")
+                headers.forEachIndexed{i,v->text(v,xs[i]+.6f,top,xs[i+1]-xs[i]-1.2f,header,3.8f,true)}
+                repeat(ROWS){r->
+                    val y=top+header+r*rowHeight
+                    if(r>0){
+                        p.color=Color.rgb(166,166,166);p.strokeWidth=.14f
+                        p.pathEffect=DashPathEffect(floatArrayOf(.55f,.55f),0f)
+                        line(xs.first(),y,xs.last(),y)
+                        p.pathEffect=null;p.color=Color.BLACK;p.strokeWidth=.28f
                     }
-                    val invoice = rows.getOrNull(r)
-                    val values = if(invoice == null) listOf("","","","","","") else listOf(
-                        invoice.notes,
-                        invoice.paid.toPlainString(),invoice.amount.toPlainString(),invoice.number,invoice.customer.name,(index*ROWS+r+1).toString())
-                    values.forEachIndexed { i,v -> text(v,xs[i]+.5f,y,xs[i+1]-xs[i]-1f,rowHeight) }
+                    val invoice=rows.getOrNull(r)
+                    if(invoice!=null){
+                        val values=listOf(printedInvoiceNotes(invoice.notes,invoice.amount,invoice.paid),invoice.paid.toPlainString(),invoice.amount.toPlainString(),invoice.number,invoice.customer.name,(index*ROWS+r+1).toString())
+                        values.forEachIndexed{i,v->text(v,xs[i]+.6f,y,xs[i+1]-xs[i]-1.2f,rowHeight,3.8f,false,Layout.Alignment.ALIGN_CENTER,if(i==0||i==4)2 else 1)}
+                    }
                 }
                 line(xs.first(),bottom,xs.last(),bottom)
-                text("توقيع مشرف المبيعات",145f,253f,50f,8f)
-                text("حسابات العملاء",15f,271f,50f,8f)
-                text("توقيع المندوب",80f,271f,50f,8f)
-                text("توقيع المستلم",145f,271f,50f,8f)
+                text("توقيع مشرف المبيعات",139f,253.4f,55.5f,8f,3.8f,false,Layout.Alignment.ALIGN_NORMAL)
+                text("حسابات العملاء",16f,270.5f,43f,8f,3.8f)
+                text("توقيع المندوب",83.5f,270.5f,43f,8f,3.8f)
+                text("توقيع المستلم",150f,270.5f,43f,8f,3.8f)
+                p.color=Color.rgb(130,130,130);p.strokeWidth=.17f
+                line(20f,283.2f,55f,283.2f)
+                line(87.5f,283.2f,122.5f,283.2f)
+                line(154f,283.2f,189f,283.2f)
                 doc.finishPage(page)
             }
             var pageNumber = pages.size
@@ -78,7 +110,7 @@ object CollectionSheetPdf {
                         val page = doc.startPage(PdfDocument.PageInfo.Builder(595,842,++pageNumber).create())
                         val canvas = page.canvas
                         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                        val title = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14f; color = Color.BLACK }
+                        val title = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14f; color = Color.BLACK; typeface=regular }
                         val heading = "إيصال سداد — " + label + " (" + (index+1) + "/" + count + ")"
                         val layout = StaticLayout.Builder.obtain(heading,0,heading.length,title,535)
                             .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_RTL).setAlignment(Layout.Alignment.ALIGN_CENTER).build()
