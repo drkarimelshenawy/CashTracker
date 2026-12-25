@@ -16,7 +16,7 @@ object BackupExport {
             zip.closeEntry()
             sources.forEach { name ->
                 val source = File(root,name)
-                if(source.exists()) source.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }.forEach { file ->
+                if(source.exists()) source.walkTopDown().filter { it.isFile && listOf(".tmp", ".bak", ".new").none { suffix -> it.name.endsWith(suffix) } }.forEach { file ->
                     zip.putNextEntry(ZipEntry(file.relativeTo(root).invariantSeparatorsPath))
                     file.inputStream().use { it.copyTo(zip) }
                     zip.closeEntry()
