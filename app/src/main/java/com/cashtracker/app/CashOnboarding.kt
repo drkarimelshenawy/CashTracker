@@ -27,6 +27,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -71,6 +73,9 @@ internal object CashOnboardingPrefs {
 
 @Composable internal fun CashWelcome(activity:ComponentActivity,foreground:Boolean,reportScope:CoroutineScope,onComplete:()->Unit){
     val scope=rememberCoroutineScope()
+    val finishInput=cashFinishInput()
+    val repCodeFocus=remember{FocusRequester()}
+    val nextRepCode:()->Unit={repCodeFocus.requestFocus()}
     var step by rememberSaveable{mutableIntStateOf(CashOnboardingPolicy.resumeStep(
         CashOnboardingPrefs.step(activity),AppCoreInstallation.enabled(activity)))}
     var message by remember{mutableStateOf("")}
@@ -272,9 +277,9 @@ internal object CashOnboardingPrefs {
                             Text("بيانات المندوب",style=MaterialTheme.typography.headlineMedium)
                             Text("تُستخدم تلقائيًا عند إنشاء كشف توريد جديد. يمكنك تعديلها من إعدادات التطبيق لاحقًا.")
                             OutlinedTextField(representative,{representative=it},label={Text("اسم المندوب")},
-                                modifier=Modifier.fillMaxWidth().testTag("welcome-agent-name"),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next))
+                                modifier=Modifier.fillMaxWidth().testTag("welcome-agent-name").cashEnter(nextRepCode),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextRepCode))
                             OutlinedTextField(repCode,{repCode=invoiceDigits(it)},label={Text("كود المندوب")},
-                                modifier=Modifier.fillMaxWidth().testTag("welcome-agent-code"),singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number,imeAction=ImeAction.Done))
+                                modifier=Modifier.fillMaxWidth().testTag("welcome-agent-code").focusRequester(repCodeFocus).cashEnter(finishInput),singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number,imeAction=ImeAction.Done),keyboardActions=cashKeyboardActions(finishInput))
                             Button(enabled=representative.isNotBlank()&&isInvoiceDigits(repCode),modifier=Modifier.fillMaxWidth(),onClick={
                                 if(!AppCoreInstallation.enabled(activity)){
                                     go(CashOnboardingPolicy.NOTIFICATIONS);message="فعّل الإشعارات أولًا للمتابعة."
