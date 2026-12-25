@@ -54,6 +54,7 @@ object AppCoreInstallation {
     fun enabled(c:Context)=consent(c)&&androidPermissionGranted(c)
     fun status(c:Context)=prefs(c).getString("registration","").orEmpty()
     fun notificationStatus(c:Context)=prefs(c).getString("push","").orEmpty()
+    fun updateNotificationStatus(c:Context)=prefs(c).getString("updatePush","").orEmpty()
     @Synchronized fun setConsent(c:Context,value:Boolean){
         check(prefs(c).edit().putBoolean("notifications",value).commit())
         if(!value){c.getSystemService(NotificationManager::class.java).cancelAll();UpdateNoticeCenter.clear(c);CashNoticeInbox.clearPendingPopup(c)}
@@ -76,8 +77,9 @@ object AppCoreInstallation {
         val c=context.applicationContext
         executor.execute{
             try{
-                // Opt-out is independent of registry success.
-                if(!enabled(c))syncUpdateTopic(c)
+                // Updates have a separate topic and status. Subscribe early even
+                // if the anonymous device registry or ordinary messages are delayed.
+                syncUpdateTopic(c)
                 val app=FirebaseApp.getInstance()
                 val auth=FirebaseAuth.getInstance(app)
                 val user=auth.currentUser?:Tasks.await(auth.signInAnonymously(),20,TimeUnit.SECONDS).user
@@ -126,8 +128,6 @@ object AppCoreInstallation {
                 }catch(e:Exception){p.edit().putString("push","pending").apply()}
             }catch(e:Exception){prefs(c).edit().putString("registration","pending").apply()}
             finally{
-                // Subscribe after ordinary registration; failure cannot block ordinary push work.
-                if(enabled(c))syncUpdateTopic(c)
                 val again=synchronized(refreshLock){busy.set(false);refreshAgain.getAndSet(false)}
                 if(again)refresh(c,true)
             }
@@ -140,18 +140,20 @@ object AppCoreInstallation {
             if(enabled(c)){
                 createChannel(c)
                 messaging.isAutoInitEnabled=true
-                check(p.edit().putBoolean("updateTopicPending",true).commit())
+                check(p.edit().putBoolean("updateTopicPending",true).putString("updatePush","pending").commit())
                 Tasks.await(messaging.subscribeToTopic(UpdateNoticeContract.TOPIC),20,TimeUnit.SECONDS)
                 if(!enabled(c)){
                     Tasks.await(messaging.unsubscribeFromTopic(UpdateNoticeContract.TOPIC),20,TimeUnit.SECONDS)
-                    p.edit().remove("updateTopicPending").apply()
+                    p.edit().remove("updateTopicPending").putString("updatePush","disabled").apply()
+                }else p.edit().putString("updatePush","accepted").apply()
+            }else {
+                if(p.getBoolean("updateTopicPending",false)){
+                    messaging.isAutoInitEnabled=false
+                    Tasks.await(messaging.unsubscribeFromTopic(UpdateNoticeContract.TOPIC),20,TimeUnit.SECONDS)
                 }
-            }else if(p.getBoolean("updateTopicPending",false)){
-                messaging.isAutoInitEnabled=false
-                Tasks.await(messaging.unsubscribeFromTopic(UpdateNoticeContract.TOPIC),20,TimeUnit.SECONDS)
-                p.edit().remove("updateTopicPending").apply()
+                p.edit().remove("updateTopicPending").putString("updatePush","disabled").apply()
             }
-        }catch(_:Exception){/* Retry on existing refresh/token/resume path; never block ordinary messages. */}
+        }catch(_:Exception){p.edit().putString("updatePush","pending").apply()}
     }
     internal fun createChannel(c:Context){
         c.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(NOTIFICATION_CHANNEL,"CashTracker — Updates & News",NotificationManager.IMPORTANCE_DEFAULT))
@@ -159,14 +161,18 @@ object AppCoreInstallation {
     @Synchronized fun receive(c:Context,message:RemoteMessage){
         if(!configured()||!enabled(c))return
         val notice=NotificationContract.parse(message.data,BuildConfig.VERSION_CODE)?:return
-        val (id,title,body)=notice
+        val id=notice.id
         val p=prefs(c)
         val prior=runCatching{val a=org.json.JSONArray(p.getString("seenOrdered","[]"));List(a.length()){a.getString(it)}}.getOrDefault(emptyList())
         val legacy=p.getStringSet("seen",emptySet()).orEmpty().sorted()
         val next=NotificationContract.remember((legacy+prior).distinct(),id)?:return
         if(!p.edit().putString("seenOrdered",org.json.JSONArray(next).toString()).remove("seen").commit())return
-        // Journal delivery before adding the eligible popup, preventing replay even if the inbox rolled over.
+        // Journal delivery before posting, preventing replay even if the inbox rolled over.
+        postOrdinaryNotice(c,notice)
+    }
+    internal fun postOrdinaryNotice(c:Context,notice:AppNotice){
         if(!enabled(c))return
+        val (id,title,body)=notice
         CashNoticeInbox.add(c,id,title,body,false)
         createChannel(c)
         val open=PendingIntent.getActivity(c,id.hashCode(),Intent(c,MainActivity::class.java).setAction(CashNoticeInbox.OPEN),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -189,12 +195,14 @@ class CashMessagingService:FirebaseMessagingService(){
     var consent by remember{mutableStateOf(AppCoreInstallation.consent(c))}
     var effective by remember{mutableStateOf(AppCoreInstallation.enabled(c))}
     var push by remember{mutableStateOf(AppCoreInstallation.notificationStatus(c))}
+    var updatePush by remember{mutableStateOf(AppCoreInstallation.updateNotificationStatus(c))}
     var activationPending by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
     fun updateState(){
         consent=AppCoreInstallation.consent(c)
         effective=AppCoreInstallation.enabled(c)
         push=AppCoreInstallation.notificationStatus(c)
+        updatePush=AppCoreInstallation.updateNotificationStatus(c)
     }
     fun activate(){
         if(AppCoreInstallation.androidPermissionGranted(c)){
@@ -240,6 +248,12 @@ class CashMessagingService:FirebaseMessagingService(){
             push=="accepted"->tr("مفعّلة","Enabled")
             else->tr("في انتظار الاتصال","Awaiting connection")
         })
+        if(effective&&AppCoreInstallation.configured()){
+            Text(tr("إشعارات التحديث: ","Update alerts: ")+if(updatePush=="accepted")tr("متصلة بخدمة Firebase","Connected to Firebase") else tr("جارٍ الاتصال بخدمة Firebase","Connecting to Firebase"),
+                style=MaterialTheme.typography.bodySmall)
+            if(push!="accepted"||updatePush!="accepted")
+                TextButton(onClick={AppCoreInstallation.refresh(c,true);updateState()}){Text(tr("إعادة التحقق من الاتصال","Recheck connection"))}
+        }
         if(!effective)Button(onClick={
             message=""
             if(AppCoreInstallation.androidPermissionGranted(c))activate()

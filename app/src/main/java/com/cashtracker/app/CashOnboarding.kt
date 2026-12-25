@@ -24,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
@@ -33,7 +34,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /** The setup marker is independent from all business, account, sync and permission state. */
 internal object CashOnboardingPrefs {
@@ -43,30 +43,19 @@ internal object CashOnboardingPrefs {
     fun enterIfNeeded(c:Context):Boolean{
         val p=prefs(c)
         val rep=profile(c)
-        val existingRepresentative=rep.getString("name",null).orEmpty().isNotBlank()||
-            rep.getString("code",null).orEmpty().isNotBlank()
-        val businessFiles=listOf("active-draft.json","active-draft.json.bak","active-draft.json.new",
-            "customers.json","customers.json.bak","customers.json.new","collections","receipts","invoice-photos",
-            "ct-sync-recovery","ct-sync-rollback","ct-auto-backups")
-        val filesPresent=businessFiles.any { name ->
-            val f=File(c.filesDir,name)
-            f.exists()&&(f.isFile||f.list()?.isNotEmpty()!=false)
-        }
-        @Suppress("DEPRECATION")
-        val upgraded=runCatching{
-            c.packageManager.getPackageInfo(c.packageName,0).let{it.lastUpdateTime>it.firstInstallTime}
-        }.getOrDefault(true)
-        // The installation may also predate this wizard without exposing an install-time change.
-        val existingIdentity=c.getSharedPreferences("ct_google_identity",Context.MODE_PRIVATE)
-            .getString("email",null).orEmpty().isNotBlank()
-        val existingAppState=c.getSharedPreferences("ct_appcore_installation",Context.MODE_PRIVATE)
-            .contains("notifications")||existingIdentity
         val show=CashOnboardingPolicy.shouldShow(p.getBoolean("completed",false),p.getBoolean("started",false),
-            existingRepresentative,filesPresent,upgraded||existingAppState)
-        if(show&&!p.getBoolean("started",false))p.edit().putBoolean("started",true).commit()
+            rep.getString("name",null).orEmpty(),rep.getString("code",null).orEmpty(),AppCoreInstallation.enabled(c))
+        // Preserve the real profile and business records. Reset only an invalid
+        // completion marker and start/resume this wizard.
+        if(show&&(!p.getBoolean("started",false)||p.getBoolean("completed",false))){
+            p.edit().putBoolean("started",true).putBoolean("completed",false)
+                .putInt("step",CashOnboardingPolicy.NOTIFICATIONS).commit()
+        }
         return show
     }
 
+    fun representativeName(c:Context)=profile(c).getString("name",null).orEmpty()
+    fun representativeCode(c:Context)=profile(c).getString("code",null).orEmpty()
     fun step(c:Context)=prefs(c).getInt("step",CashOnboardingPolicy.NOTIFICATIONS)
     fun step(c:Context,step:Int){prefs(c).edit().putInt("step",step).apply()}
     fun permissionRequested(c:Context)=prefs(c).getBoolean("permissionRequested",false)
@@ -92,8 +81,8 @@ internal object CashOnboardingPrefs {
     var confirmDrive by remember{mutableStateOf(false)}
     var requestedDriveUid by rememberSaveable{mutableStateOf<String?>(null)}
     var settingsPending by rememberSaveable{mutableStateOf(false)}
-    var representative by rememberSaveable{mutableStateOf("")}
-    var repCode by rememberSaveable{mutableStateOf("")}
+    var representative by rememberSaveable{mutableStateOf(CashOnboardingPrefs.representativeName(activity))}
+    var repCode by rememberSaveable{mutableStateOf(CashOnboardingPrefs.representativeCode(activity))}
 
     fun go(next:Int){
         step=next
@@ -290,9 +279,9 @@ internal object CashOnboardingPrefs {
                             Text("بيانات المندوب",style=MaterialTheme.typography.headlineMedium)
                             Text("تُستخدم تلقائيًا عند إنشاء كشف توريد جديد. يمكنك تعديلها من إعدادات التطبيق لاحقًا.")
                             OutlinedTextField(representative,{representative=it},label={Text("اسم المندوب")},
-                                modifier=Modifier.fillMaxWidth(),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next))
+                                modifier=Modifier.fillMaxWidth().testTag("welcome-agent-name"),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next))
                             OutlinedTextField(repCode,{repCode=it},label={Text("كود المندوب")},
-                                modifier=Modifier.fillMaxWidth(),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done))
+                                modifier=Modifier.fillMaxWidth().testTag("welcome-agent-code"),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done))
                             Button(enabled=representative.isNotBlank()&&repCode.isNotBlank(),modifier=Modifier.fillMaxWidth(),onClick={
                                 if(!AppCoreInstallation.enabled(activity)){
                                     go(CashOnboardingPolicy.NOTIFICATIONS);message="فعّل الإشعارات أولًا للمتابعة."

@@ -4,22 +4,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CashOnboardingPolicyTest {
-    @Test fun onlyNewInstallStartsWelcome(){
-        assertTrue(CashOnboardingPolicy.shouldShow(false,false,false,false,false))
-        assertFalse(CashOnboardingPolicy.shouldShow(false,false,true,false,false))
-        assertFalse(CashOnboardingPolicy.shouldShow(false,false,false,true,false))
-        assertFalse(CashOnboardingPolicy.shouldShow(false,false,false,false,true))
-        assertFalse(CashOnboardingPolicy.shouldShow(true,false,false,false,false))
+    @Test fun freshInstallAndBlankUpgradeMustSeeWelcome(){
+        assertTrue(CashOnboardingPolicy.shouldShow(false,false,"","",false))
+        // A prior blank draft/install time/identity can no longer affect the gate.
+        assertTrue(CashOnboardingPolicy.shouldShow(false,false," "," ",true))
+        assertTrue(CashOnboardingPolicy.shouldShow(true,false,"","",true))
+        assertTrue(CashOnboardingPolicy.shouldShow(false,false,"المندوب","",true))
+        assertTrue(CashOnboardingPolicy.shouldShow(false,false,"","638",true))
     }
-    @Test fun incompleteNewSetupResumesButSavedProfileBypasses(){
-        assertTrue(CashOnboardingPolicy.shouldShow(false,true,false,true,true))
-        assertFalse(CashOnboardingPolicy.shouldShow(false,true,true,true,true))
-        assertFalse(CashOnboardingPolicy.shouldShow(true,true,false,false,false))
+    @Test fun preserveCompleteLegacyProfileAndResumeInterruptedWizard(){
+        assertFalse(CashOnboardingPolicy.shouldShow(false,false,"المندوب","638",true))
+        assertTrue(CashOnboardingPolicy.shouldShow(false,true,"المندوب","638",true))
+        assertTrue(CashOnboardingPolicy.shouldShow(false,true,"","",false))
+        assertFalse(CashOnboardingPolicy.shouldShow(true,true,"المندوب","638",true))
+        assertTrue(CashOnboardingPolicy.shouldShow(false,false,"المندوب","638",false))
+        assertFalse(CashOnboardingPolicy.shouldShow(true,true,"المندوب","638",false))
     }
-    @Test fun permissionCannotBeSkippedOrRevokedBeforeFinish(){
+    @Test fun permissionCannotBeSkippedAndAlreadyGrantedStillShowsWelcome(){
         for(saved in 0..3)assertEquals(CashOnboardingPolicy.NOTIFICATIONS,CashOnboardingPolicy.resumeStep(saved,false))
-        assertEquals(CashOnboardingPolicy.ACCOUNT,CashOnboardingPolicy.resumeStep(CashOnboardingPolicy.ACCOUNT,true))
-        assertEquals(CashOnboardingPolicy.REPRESENTATIVE,CashOnboardingPolicy.resumeStep(CashOnboardingPolicy.REPRESENTATIVE,true))
+        assertEquals(CashOnboardingPolicy.NOTIFICATIONS,CashOnboardingPolicy.resumeStep(0,true))
+        assertEquals(CashOnboardingPolicy.ACCOUNT,CashOnboardingPolicy.resumeStep(1,true))
+        assertEquals(CashOnboardingPolicy.REPRESENTATIVE,CashOnboardingPolicy.resumeStep(2,true))
         assertFalse(CashOnboardingPolicy.canFinish("المندوب","1",false))
         assertFalse(CashOnboardingPolicy.canFinish(" ","1",true))
         assertFalse(CashOnboardingPolicy.canFinish("المندوب"," ",true))

@@ -28,9 +28,10 @@ class CashUpdateWorker(context:Context,params:WorkerParameters):CoroutineWorker(
         try{
             val policy=UpdateClient(applicationContext).check()
             UpdateNoticeCenter.reconcile(applicationContext,policy)
-            if(policy!=null)UpdateNoticeCenter.postVerified(applicationContext,policy)
+            if(policy!=null)UpdateNoticeCenter.postVerified(applicationContext,policy,popup=true)
             Result.success()
         }catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(_:java.io.IOException){if(runAttemptCount<3)Result.retry() else Result.success()}
         catch(_:Exception){Result.success()}
     }
 }

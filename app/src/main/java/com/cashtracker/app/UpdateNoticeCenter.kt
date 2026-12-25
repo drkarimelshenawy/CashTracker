@@ -7,21 +7,18 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import androidx.work.*
 
-/** Adapter for the existing FCM service, notification channel and verified release client.
- * No scheduler, secondary service, network-supplied presentation or installation action. */
+/** Adapter for FCM, Android notification channel and verified release client.
+ * Only bounded verification retries; no network-supplied presentation or installation action. */
 internal object UpdateNoticeCenter {
     const val OPEN="com.cashtracker.app.OPEN_UPDATE_V2"
     private const val CODE="ct_update_build"
     private const val TAG="cashtracker.update.v2"
     private const val ID=42017
-    private val events=MutableSharedFlow<Long>(extraBufferCapacity=8)
-    val foregroundEvents=events.asSharedFlow()
     private fun prefs(c:Context)=c.getSharedPreferences("ct_update_notice_v2",Context.MODE_PRIVATE)
     private fun manager(c:Context)=c.getSystemService(NotificationManager::class.java)
-    private fun allowed(c:Context):Boolean{
+    internal fun allowed(c:Context):Boolean{
         val channel=manager(c).getNotificationChannel(AppCoreInstallation.NOTIFICATION_CHANNEL)
         return UpdateNoticeContract.canPost(AppCoreInstallation.enabled(c),channel?.importance!=NotificationManager.IMPORTANCE_NONE)
     }
@@ -29,6 +26,7 @@ internal object UpdateNoticeCenter {
     private fun active(c:Context)=prefs(c).getLong("active",0L)
     @Synchronized fun clear(c:Context){
         manager(c).cancel(TAG,ID)
+        if(active(c)>0)CashNoticeInbox.dismissPendingUpdate(c,active(c))
         prefs(c).edit().remove("active").commit()
     }
     @Synchronized fun cleanupInstalled(c:Context){
@@ -54,14 +52,14 @@ internal object UpdateNoticeCenter {
         if(active(c)==0L)return
         runCatching{reconcile(c,UpdateClient(c.applicationContext).checkForNotice())}
     }
-    @Synchronized fun postVerified(c:Context,current:UpdateClient.Published):Boolean{
+    @Synchronized fun postVerified(c:Context,current:UpdateClient.Published,popup:Boolean=false):Boolean{
         val p=prefs(c)
         if(current.revision<p.getLong("revision",0))return false
         reconcile(c,current)
         val code=current.release.versionCode
         val installed=BuildConfig.VERSION_CODE.toLong()
         if(!UpdateNoticeContract.matches(code,current.release,installed,System.currentTimeMillis()))return false
-        CashNoticeInbox.add(c, "update_"+code, "تحديث جديد لـ CashTracker", "الإصدار "+current.version+" متاح. "+current.notes.take(300), true)
+        CashNoticeInbox.add(c, "update_"+code, "تحديث جديد لـ CashTracker", "الإصدار "+current.version+" متاح. "+current.notes.take(300), true,popup)
         if(!allowed(c))return false
         val old=seen(c)
         val next=UpdateNoticeContract.remember(old,code,installed)?:return false
@@ -88,10 +86,20 @@ internal object UpdateNoticeCenter {
         if(!allowed(c))return
         val code=UpdateNoticeContract.parse(data,BuildConfig.VERSION_CODE.toLong())?:return
         // Even a duplicate payload is revalidated so a stopped policy removes a stale notice.
-        val current=try{UpdateClient(c.applicationContext).checkForNotice()}catch(_:Exception){return}
+        val current=try{UpdateClient(c.applicationContext).checkForNotice()}catch(_:java.io.IOException){
+            // FCM is time-limited. Persist a constrained verification retry
+            // instead of dropping the update during a temporary network failure.
+            val request=OneTimeWorkRequestBuilder<CashUpdateNoticeRetryWorker>()
+                .setInputData(workDataOf("versionCode" to code))
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            WorkManager.getInstance(c).enqueueUniqueWork("ct_update_notice_"+code,ExistingWorkPolicy.KEEP,request)
+            return
+        }catch(_:Exception){return}
         reconcile(c,current)
         if(current==null||!UpdateNoticeContract.matches(code,current.release,BuildConfig.VERSION_CODE.toLong(),System.currentTimeMillis()))return
-        if(runCatching{postVerified(c,current)}.getOrDefault(false))events.tryEmit(code)
+        // The same verified event reaches the reactive inbox/popup and Android.
+        runCatching{postVerified(c,current,popup=true)}
     }
     @Synchronized fun tapCode(c:Context,intent:Intent?):Long?{
         if(intent?.action!=OPEN)return null
@@ -101,5 +109,24 @@ internal object UpdateNoticeCenter {
         if(intent.data?.toString()!="cashtracker://update/"+code)return null
         if(active(c)==code)clear(c)
         return code
+    }
+}
+
+
+/** Verify the exact expected release after a transient FCM network failure. */
+class CashUpdateNoticeRetryWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
+    override suspend fun doWork():Result=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+        val code=inputData.getLong("versionCode",0)
+        if(!UpdateNoticeCenter.allowed(applicationContext)||
+            !UpdateNoticeContract.newer(code,BuildConfig.VERSION_CODE.toLong()))return@withContext Result.success()
+        try{
+            val current=UpdateClient(applicationContext).check()
+            UpdateNoticeCenter.reconcile(applicationContext,current)
+            if(current!=null&&UpdateNoticeContract.matches(code,current.release,BuildConfig.VERSION_CODE.toLong(),System.currentTimeMillis()))
+                UpdateNoticeCenter.postVerified(applicationContext,current,popup=true)
+            Result.success()
+        }catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(_:java.io.IOException){if(runAttemptCount<4)Result.retry() else Result.success()}
+        catch(_:Exception){Result.success()}
     }
 }

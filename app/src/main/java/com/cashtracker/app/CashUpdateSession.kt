@@ -74,6 +74,9 @@ internal class CashUpdateSession(private val activity:Activity,private val scope
                 withContext(Dispatchers.IO){runCatching{UpdateNoticeCenter.postVerified(activity.applicationContext,next)}}
                 release=next
                 stage=if(file?.isFile==true)Stage.READY else Stage.AVAILABLE
+                // This update is already being presented in the update UI, so
+                // do not also show its pending in-app toast after the dialog.
+                CashNoticeInbox.dismissPendingUpdate(activity.applicationContext,next.release.versionCode)
                 visible=true
                 if(CashUpdatePreferences.autoDownload(activity) && CashUpdatePreferences.wifiAllowed(activity) && file==null) download()
             }catch(e:CancellationException){stage=Stage.IDLE;throw e}

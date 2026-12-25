@@ -61,17 +61,18 @@ internal class CashBulletinClient(context:Context){
     }
 }
 
-@Composable internal fun CashBulletinBanner(){
+@Composable internal fun CashBulletinBanner(foreground:Boolean){
     val context=LocalContext.current
     val client=remember(context){CashBulletinClient(context)}
     var current by remember(client){mutableStateOf<CashBulletinClient.Display?>(null)}
-    LaunchedEffect(client){
+    LaunchedEffect(client,foreground){
+        if(!foreground)return@LaunchedEffect
         current=withContext(Dispatchers.IO){client.cached()}
         while(true){
             current=try{withContext(Dispatchers.IO){client.fetch()}}
             catch(e:CancellationException){throw e}
             catch(_:Exception){null}
-            delay(15*60*1000L)
+            delay(2*60*1000L)
         }
     }
     current?.let{display->

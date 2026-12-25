@@ -12,18 +12,18 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.delay
 
-/** A non-modal, bounded notice only on the foreground home screen, never in collection entry. */
-@Composable internal fun CashNoticePopup(eligible:Boolean,onOpenInbox:()->Unit){
+/** A non-modal, bounded notice on foreground top-level screens, never in collection entry. */
+@Composable internal fun CashNoticePopup(eligible:Boolean,onOpenInbox:()->Unit,onOpenUpdate:(Long)->Unit){
     val context=LocalContext.current
     val revision by CashNoticeInbox.revision.collectAsState()
     var current by remember {mutableStateOf<CashNoticeInbox.Entry?>(null)}
-    LaunchedEffect(eligible,revision){
+    LaunchedEffect(eligible,revision,current?.id){
         if(!eligible){current=null;return@LaunchedEffect}
         if(!AppCoreInstallation.enabled(context)){
             current=null
             return@LaunchedEffect
         }
-        CashNoticeInbox.takePendingPopup(context)?.let{current=it}
+        if(current==null)CashNoticeInbox.takePendingPopup(context)?.let{current=it}
     }
     LaunchedEffect(current?.id){
         if(current!=null){
@@ -40,11 +40,15 @@ import kotlinx.coroutines.delay
             Card(Modifier.padding(12.dp).widthIn(max=360.dp).fillMaxWidth(),
                 elevation=CardDefaults.cardElevation(defaultElevation=8.dp)){
                 Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                    Text("إشعار من CashTracker",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+                    Text(if(notice.update)"تحديث CashTracker متاح" else "إشعار من CashTracker",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
                     Text(notice.title,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
                     Text(notice.body,maxLines=3,overflow=TextOverflow.Ellipsis)
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
-                        TextButton(onClick={current=null;onOpenInbox()}){Text("عرض الإشعارات")}
+                        TextButton(onClick={
+                        current=null
+                        if(notice.update)notice.id.removePrefix("update_").toLongOrNull()?.let(onOpenUpdate)
+                        else onOpenInbox()
+                    }){Text(if(notice.update)"عرض التحديث" else "عرض الإشعارات")}
                         TextButton(onClick={current=null}){Text("إغلاق")}
                     }
                 }

@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
                             if(!onboarding){
                                 CashUpdatePreferences.schedule(this@MainActivity)
                                 AppCoreInstallation.refresh(this@MainActivity)
-                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){UpdateNoticeCenter.cleanupInstalled(applicationContext)}
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){UpdateNoticeCenter.reconcileLive(applicationContext)}
                                 if(incoming?.action!=UpdateNoticeCenter.OPEN)updateSession.check(false)
                             }
                         }
@@ -858,8 +858,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }
         Box(Modifier.weight(1f).fillMaxWidth()){
         CashNoticePopup(
-            eligible=foreground&&section==3&&!cloudBusy&&!keyboardVisible&&!showPrintPicker&&!showPrintOptions&&!updateSession.visible&&incoming==null,
-            onOpenInbox={section=10}
+            eligible=foreground&&section in listOf(1,3,4,5,7)&&historyCustomer==null&&!cloudBusy&&!keyboardVisible&&!showPrintPicker&&!showPrintOptions&&!updateSession.visible&&incoming==null,
+            onOpenInbox={section=10},
+            onOpenUpdate={code->section=9;updateSession.check(true,code)}
         )
         key(section) {
         val contentScroll=rememberScrollState()
@@ -873,7 +874,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 }
                 Text(LocalDate.now().toString(),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            CashBulletinBanner()
+            CashBulletinBanner(foreground)
             CashLedgerSummary("كشف التوريد الحالي"+sheetNumber.takeIf{it.isNotBlank()}?.let{" · "+it}.orEmpty(),sheet.total,sheet.paid,invoices.size)
             CashHomeActions(onAdd={openCollectionEntry()},onPrint={showPrintPicker=true})
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
