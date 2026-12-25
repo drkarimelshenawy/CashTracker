@@ -66,6 +66,35 @@ private fun CollectionEditor() {
     }
     val receiptStore = remember(context) { ReceiptStore(context) }
     var receiptPayment by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var additionalPayment by remember { mutableStateOf<String?>(null) }
+    additionalPayment?.let { id ->
+        var extraAmount by remember(id) { mutableStateOf("") }
+        var extraReference by remember(id) { mutableStateOf("") }
+        var extraMethod by remember(id) { mutableStateOf(PaymentMethod.CASH) }
+        var extraError by remember(id) { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { additionalPayment = null }, title = { Text("إضافة دفعة سداد") },
+            text = { Column {
+                OutlinedTextField(extraAmount,{ extraAmount = it },label = { Text("المبلغ") })
+                PaymentMethod.entries.forEach { m ->
+                    FilterChip(selected = extraMethod == m,onClick = { extraMethod = m },label = { Text(when(m) {
+                        PaymentMethod.CASH -> "نقدي"
+                        PaymentMethod.FAWRY -> "فوري"
+                        PaymentMethod.OTHER -> "أخرى"
+                    }) })
+                }
+                OutlinedTextField(extraReference,{ extraReference = it },label = { Text("الرقم المرجعي") })
+                Text(extraError)
+            } }, confirmButton = { TextButton(onClick = {
+                runCatching {
+                    val i = invoices.indexOfFirst { it.id == id }
+                    require(i >= 0)
+                    val old = invoices[i]
+                    val p = Payment(amount = extraAmount.toBigDecimal(),method = extraMethod,reference = extraReference.trim())
+                    require(p.reference.isBlank() || old.payments.none { it.method == p.method && it.reference == p.reference })
+                    invoices[i] = old.copy(payments = old.payments + p)
+                }.onSuccess { additionalPayment = null }.onFailure { extraError = "راجع المبلغ والرقم المرجعي" }
+            }) { Text("إضافة") } }, dismissButton = { TextButton(onClick = { additionalPayment = null }) { Text("إلغاء") } })
+    }
     var previewFile by remember { mutableStateOf<File?>(null) }
     previewFile?.let { file ->
         var page by remember(file) { mutableIntStateOf(0) }
@@ -153,6 +182,8 @@ private fun CollectionEditor() {
                     Text(invoice.customer.name + " — " + invoice.number)
                     Text("القيمة: " + invoice.amount.toPlainString() + " | السداد: " + invoice.paid.toPlainString())
                     Text(invoice.statusArabic)
+                    invoice.payments.forEach { p -> Text(p.amount.toPlainString() + " — " + when(p.method) { PaymentMethod.CASH -> "نقدي"; PaymentMethod.FAWRY -> "فوري"; PaymentMethod.OTHER -> "أخرى" } + " " + p.reference) }
+                    TextButton(onClick = { additionalPayment = invoice.id }) { Text("إضافة دفعة سداد") }
                     invoice.payments.filter { it.method == PaymentMethod.FAWRY }.forEach { payment ->
                         val receipts = remember(payment.id, receiptRevision) { receiptStore.list(payment.id) }
                         Text("إيصالات فوري: " + receipts.size)
