@@ -1,6 +1,17 @@
 package com.cashtracker.app
 
 import android.Manifest
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
@@ -153,6 +164,56 @@ class LaunchAndNotificationAuditTest {
             awaitText("تحديث CashTracker متاح")
             capture("internal-update")
             assertTrue(CashNoticeInbox.read(c).any{it.id=="update_"+next&&it.update})
+        }
+    }
+
+    @Test fun compactAnnouncementPreviewAndDetails(){
+        val title="إعلان مهم"
+        val body="نسخة جديدة متاحة الآن."
+        val longBody="تم تحسين تسجيل التحصيل وحفظ الكشوف وطباعة التقارير. ".repeat(12)
+        ActivityScenario.launch(MainActivity::class.java).use{scenario->
+            scenario.onActivity{activity->
+                activity.setContent {
+                    MaterialTheme(colorScheme=cashColors(false),typography=cashTypography()){
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl){
+                            var bulletin by remember{mutableStateOf<CashBulletin?>(CashBulletin(1,true,title,body,java.time.Instant.now()))}
+                            Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
+                                Column(Modifier.fillMaxSize().safeDrawingPadding()){
+                                    CompactCashHeader("مندوب الاختبار",{}, {})
+                                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+                                        verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                        Text("مرحبًا، مندوب الاختبار",style=MaterialTheme.typography.titleLarge)
+                                        Text("متابعة التحصيل والتوريد",style=MaterialTheme.typography.bodySmall)
+                                        bulletin?.let{CashBulletinCard(it,false){bulletin=null}}
+                                        CashLedgerSummary("كشف التوريد الحالي · 1",BigDecimal("1000"),BigDecimal("600"),2)
+                                        CashHomeActions(onAdd={bulletin=CashBulletin(2,true,title,longBody,java.time.Instant.now())},onPrint={})
+                                        Text("آخر الكشوف",style=MaterialTheme.typography.titleMedium)
+                                        CashEmptyState("مفيش كشوف محفوظة بعد","سجل أول تحصيل علشان يظهر هنا.")
+                                    }
+                                    NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp){
+                                        listOf(Triple(4,R.drawable.ht_people,"العملاء"),Triple(1,R.drawable.nav_records,"الكشوف"),Triple(3,R.drawable.nav_home,"الرئيسية"),Triple(7,R.drawable.nav_reports,"التقارير"),Triple(5,R.drawable.nav_settings,"الإعدادات")).forEach{(id,asset,label)->
+                                            NavigationBarItem(selected=id==3,onClick={},icon={Icon(painterResource(asset),null,Modifier.size(24.dp))},label={Text(label,maxLines=1,style=MaterialTheme.typography.labelSmall)})
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            awaitText(body)
+            compose.onNodeWithText("عرض التفاصيل").assertDoesNotExist()
+            capture("bulletin-short")
+            compose.onNodeWithContentDescription("إغلاق الإعلان").performClick()
+            compose.onNodeWithText(body).assertDoesNotExist()
+            compose.onNodeWithText("إضافة تحصيل").performClick()
+            awaitText("عرض التفاصيل")
+            compose.onNodeWithText("عرض التفاصيل").performClick()
+            compose.onNodeWithText(longBody).assertExists()
+            capture("bulletin-long")
+            compose.onNodeWithText("تم").performClick()
+            compose.onNodeWithContentDescription("إغلاق الإعلان").performClick()
+            compose.onNodeWithText(title).assertDoesNotExist()
         }
     }
 }
