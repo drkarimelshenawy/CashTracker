@@ -289,7 +289,7 @@ private fun CollectionEditor(toggleAppearance:()->Unit) {
             (context as? android.app.Activity)?.recreate()
         }.onFailure { notice = "تعذرت الاستعادة: الملف غير صالح أو توجد بيانات مختلفة بالفعل" }
     }
-    var includeReceipts by remember { mutableStateOf(true) }
+    var includeReceipts by remember(sheetId) { mutableStateOf(false) }
     var exportSheet by remember { mutableStateOf<CollectionSheet?>(null) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         val snapshot = exportSheet
