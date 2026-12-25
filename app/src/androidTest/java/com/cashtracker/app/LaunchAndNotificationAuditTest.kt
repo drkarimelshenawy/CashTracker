@@ -63,7 +63,7 @@ class LaunchAndNotificationAuditTest {
             compose.waitUntil(timeoutMillis=20000){
                 compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
             }
-        }catch(e:Exception){throw AssertionError("Expected UI text: $text",e)}
+        }catch(e:Throwable){throw AssertionError("Expected UI text: $text",e)}
     }
     private fun capture(name:String){
         val screenshot=checkNotNull(instrumentation.uiAutomation.takeScreenshot())
