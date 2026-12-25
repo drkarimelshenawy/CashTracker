@@ -1,0 +1,66 @@
+package com.cashtracker.app
+import android.content.Context
+import androidx.work.*
+import java.util.concurrent.TimeUnit
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import java.security.KeyStore
+
+internal object CashSyncPrefs {
+    private fun p(c:Context)=c.getSharedPreferences("ct_smart_storage_v1",Context.MODE_PRIVATE)
+    fun uid(c:Context)=p(c).getString("uid","").orEmpty()
+    fun linked(c:Context)=uid(c).isNotBlank()&&GoogleAccountSession.current(c)?.uid==uid(c)
+    fun automatic(c:Context)=linked(c)&&p(c).getBoolean("auto",false)
+    fun localAuto(c:Context)=p(c).getBoolean("localAuto",false)
+    fun link(c:Context,a:GoogleAccountSession.Account){
+        check(GoogleAccountSession.current(c)?.uid==a.uid)
+        check(p(c).edit().putString("uid",a.uid).putBoolean("auto",false).commit());schedule(c)
+    }
+    fun unlink(c:Context){p(c).edit().remove("uid").putBoolean("auto",false).commit();schedule(c)}
+    fun auto(c:Context,on:Boolean){check(!on||linked(c));p(c).edit().putBoolean("auto",on).commit();schedule(c);if(on)queue(c)}
+    fun localAuto(c:Context,on:Boolean){p(c).edit().putBoolean("localAuto",on).commit();schedule(c)}
+    fun state(c:Context)=p(c).getString("state:"+uid(c),"").orEmpty()
+    fun state(c:Context,uid:String,state:String){p(c).edit().putString("state:"+uid,state).apply()}
+    fun time(c:Context)=p(c).getLong("time:"+uid(c),0L)
+    data class Baseline(val revision:String,val hash:String)
+    fun baseline(c:Context,uid:String):Baseline?{
+        val rev=p(c).getString("rev:"+uid,null)?:return null
+        val hash=p(c).getString("hash:"+uid,null)?:return null
+        return Baseline(rev,hash)
+    }
+    fun synced(c:Context,uid:String,rev:String,hash:String){check(p(c).edit().putString("rev:"+uid,rev).putString("hash:"+uid,hash).putString("state:"+uid,"synced").putLong("time:"+uid,System.currentTimeMillis()).commit())}
+    fun device(c:Context):String=synchronized(this){p(c).getString("device",null)?:java.util.UUID.randomUUID().toString().also{check(p(c).edit().putString("device",it).commit())}}
+    fun schedule(c:Context){
+        val wm=WorkManager.getInstance(c)
+        if(automatic(c))wm.enqueueUniquePeriodicWork("ct_smart_sync",ExistingPeriodicWorkPolicy.KEEP,PeriodicWorkRequestBuilder<CashSyncWorker>(15,TimeUnit.MINUTES).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
+        else {wm.cancelUniqueWork("ct_smart_sync");wm.cancelUniqueWork("ct_smart_pending")}
+        if(localAuto(c))wm.enqueueUniquePeriodicWork("ct_local_daily",ExistingPeriodicWorkPolicy.KEEP,PeriodicWorkRequestBuilder<CashLocalBackupWorker>(24,TimeUnit.HOURS).build()) else wm.cancelUniqueWork("ct_local_daily")
+    }
+    fun queue(c:Context){if(automatic(c))WorkManager.getInstance(c).enqueueUniqueWork("ct_smart_pending",ExistingWorkPolicy.KEEP,OneTimeWorkRequestBuilder<CashSyncWorker>().setInitialDelay(30,TimeUnit.SECONDS).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())}
+    private fun key():SecretKey {
+        val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
+        (ks.getKey("ct_sync_key",null) as? SecretKey)?.let{return it}
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").apply{
+            init(KeyGenParameterSpec.Builder("ct_sync_key",KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+        }.generateKey()
+    }
+    fun passwordSet(c:Context)=p(c).contains("password:"+uid(c))
+    @Synchronized fun password(c:Context,uid:String):String?{
+        val value=p(c).getString("password:"+uid,null)?:return null
+        val b=Base64.decode(value,Base64.NO_WRAP)
+        return Cipher.getInstance("AES/GCM/NoPadding").run{init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,b.copyOfRange(0,12)));doFinal(b.copyOfRange(12,b.size)).toString(Charsets.UTF_8)}
+    }
+    @Synchronized fun password(c:Context,value:String){
+        val id=uid(c);check(linked(c))
+        if(value.isEmpty()){check(p(c).edit().remove("password:"+id).commit());return}
+        require(value.length>=8)
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply{init(Cipher.ENCRYPT_MODE,key())}
+        val b=cipher.iv+cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        check(p(c).edit().putString("password:"+id,Base64.encodeToString(b,Base64.NO_WRAP)).commit())
+    }
+}

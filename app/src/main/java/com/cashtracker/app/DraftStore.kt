@@ -13,7 +13,7 @@ class DraftStore(context: Context) {
         val j = JSONObject(String(bytes,Charsets.UTF_8))
         return CollectionDraft(CollectionStore.decode(j.getJSONObject("sheet")),j.getString("customer"),j.getString("invoice"),j.getString("amount"),j.getString("paid"),j.getString("method"),j.getString("reference"),j.optString("notes",""))
     }
-    fun save(d: CollectionDraft) {
+    fun save(d: CollectionDraft) = synchronized(CashDataLock.lock) {
         val j = JSONObject().put("sheet",CollectionStore.encode(d.sheet)).put("customer",d.customer).put("invoice",d.invoice).put("amount",d.amount).put("paid",d.paid).put("method",d.method).put("reference",d.reference).put("notes",d.notes)
         val stream = file.startWrite()
         try { stream.write(j.toString().toByteArray(Charsets.UTF_8)); file.finishWrite(stream) }

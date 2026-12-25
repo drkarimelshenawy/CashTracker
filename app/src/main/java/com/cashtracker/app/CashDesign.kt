@@ -137,7 +137,7 @@ internal fun cashTypography():Typography{
 /** Keep the English identity physically left and the theme control right.
  * Measure the actual wordmark before allocating space to the agent card.
  * On compact or large-font screens the name moves onto its own line instead of disappearing. */
-@Composable internal fun CompactCashHeader(agent:String,toggle:()->Unit){
+@Composable internal fun CompactCashHeader(agent:String,toggle:()->Unit,onAccount:()->Unit={}){
     val dark=MaterialTheme.colorScheme.background.luminance()<0.25f
     val asset=R.drawable.ct_mark
     val brandColor=MaterialTheme.colorScheme.primary
@@ -171,13 +171,13 @@ internal fun cashTypography():Typography{
                             Surface(shape=RoundedCornerShape(10.dp),color=Color.White){Image(painterResource(asset),null,Modifier.size(40.dp))}
                             Text(wordmark,modifier=Modifier.weight(1f,fill=false),style=brandStyle,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
-                        if(inline)AgentHeaderCard(profileText,true,profileStyle,Modifier.widthIn(max=availableForName))
+                        if(inline)AgentHeaderCard(profileText,true,profileStyle,Modifier.widthIn(max=availableForName),onAccount)
                         IconButton(onClick=toggle,modifier=Modifier.size(48.dp).semantics{contentDescription=themeLabel}){
                             Text(if(dark)"☀" else "☾",fontSize=24.sp,color=if(dark)Color(0xFFEBC66B) else Color(0xFF9D7421),modifier=Modifier.clearAndSetSemantics{})
                         }
                     }
                     if(profile.isNotEmpty()&&!inline){
-                        AgentHeaderCard(profileText,true,profileStyle,Modifier.align(Alignment.End).widthIn(max=headerWidth))
+                        AgentHeaderCard(profileText,true,profileStyle,Modifier.align(Alignment.End).widthIn(max=headerWidth),onAccount)
                     }
                 }
             }
@@ -186,9 +186,9 @@ internal fun cashTypography():Typography{
     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
 }
 
-@Composable private fun AgentHeaderCard(label:String,arabic:Boolean,style:androidx.compose.ui.text.TextStyle,modifier:Modifier=Modifier){
+@Composable private fun AgentHeaderCard(label:String,arabic:Boolean,style:androidx.compose.ui.text.TextStyle,modifier:Modifier=Modifier,onClick:()->Unit={}){
     CompositionLocalProvider(LocalLayoutDirection provides if(arabic)LayoutDirection.Rtl else LayoutDirection.Ltr){
-        Surface(modifier=modifier,shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surfaceContainerLow,
+        Surface(onClick=onClick,modifier=modifier,shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surfaceContainerLow,
             border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
             Text(label,modifier=Modifier.padding(horizontal=10.dp,vertical=6.dp),
                 style=style.copy(textDirection=androidx.compose.ui.text.style.TextDirection.Content),

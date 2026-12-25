@@ -8,7 +8,7 @@ import org.json.JSONObject
 import org.json.JSONArray
 
 object BackupRestore {
-    fun restore(context: Context, input: InputStream): Int {
+    fun restore(context: Context, input: InputStream): Int = synchronized(CashDataLock.lock) {
         val stage = File.createTempFile("restore-", ".stage", context.cacheDir)
         check(stage.delete() && stage.mkdir())
         val installed = mutableListOf<File>()
@@ -95,6 +95,7 @@ object BackupRestore {
                     file.inputStream().use { i -> dest.outputStream().use { i.copyTo(it) } }
                 }
             }
+            runCatching{CashSyncPrefs.queue(context)}
             return installed.size + if (draftReplaced) 1 else 0
         } catch(e: Exception) {
             installed.forEach { it.delete() }

@@ -6,7 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-class CustomerStore(context: Context) {
+class CustomerStore(private val context: Context) {
     private val file = AtomicFile(File(context.filesDir, "customers.json"))
     @Synchronized fun read(): List<Customer> {
         val bytes = try { file.readFully() } catch (e: java.io.FileNotFoundException) { return emptyList() }
@@ -15,7 +15,7 @@ class CustomerStore(context: Context) {
             Customer(j.getString("id"), j.getString("name"), j.getString("code"))
         }
     }
-    @Synchronized fun add(name: String): Customer {
+    @Synchronized fun add(name: String): Customer = synchronized(CashDataLock.lock) {
         val old = read()
         val clean = name.trim()
         require(clean.isNotBlank())
@@ -28,6 +28,7 @@ class CustomerStore(context: Context) {
         val stream = file.startWrite()
         try { stream.write(a.toString().toByteArray(Charsets.UTF_8)); file.finishWrite(stream) }
         catch(e: Exception) { file.failWrite(stream); throw e }
+        runCatching{CashSyncPrefs.queue(context)}
         return customer
     }
 }

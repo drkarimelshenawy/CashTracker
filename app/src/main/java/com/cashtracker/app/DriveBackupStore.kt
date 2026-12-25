@@ -33,6 +33,7 @@ class DriveBackupStore(private val token: String) {
         } while (page.isNotBlank())
         return result
     }
+    fun verifyAccount(email:String){require(json(request("$base/about?fields=user(emailAddress)")).getJSONObject("user").getString("emailAddress").equals(email,true)){"Google account mismatch"}}
     private fun folder(): String {
         val query = "trashed = false and mimeType = 'application/vnd.google-apps.folder' and 'root' in parents and appProperties has { key='ctKind' and value='backupFolderV1' }"
         val found = list(query)

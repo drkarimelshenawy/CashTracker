@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onSizeChanged
@@ -49,6 +50,8 @@ class MainActivity : ComponentActivity() {
     fun consumeNotice(){incoming=null}
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CashSyncArchive.recover(this)
+        runCatching{CashSyncPrefs.schedule(this)}
         incoming=intent
         val animateLaunch = savedInstanceState == null &&
             intent?.action == android.content.Intent.ACTION_MAIN &&
@@ -129,6 +132,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     var sheetNumber by remember { mutableStateOf(initialSaved?.number?.takeIf{it.isNotBlank()} ?: initial?.sheet?.number?.takeIf{it.isNotBlank()} ?: runCatching{store.nextNumber()}.getOrDefault("")) }
     var date by remember { mutableStateOf(if(initial?.sheet?.number.isNullOrBlank())initialSaved?.date ?: initial?.sheet?.date ?: LocalDate.now() else initial?.sheet?.date ?: LocalDate.now()) }
     var savedIds by remember { mutableStateOf(store.ids()) }
+    val syncRevision by CashSyncCoordinator.changed.collectAsState()
+    var accountRevision by remember { mutableIntStateOf(0) }
+    val googleAccount=remember(accountRevision){GoogleAccountSession.current(context)}
     var notice by remember { mutableStateOf(if(restored.isFailure) "تعذر استعادة المسودة؛ لن يتم استبدالها تلقائياً" else "") }
     // Representative profile is not the header of a historical collection.
     val agentPrefs = remember(context) { context.getSharedPreferences("cashtracker_agent_profile", android.content.Context.MODE_PRIVATE) }
@@ -289,6 +295,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     var invoicePhotoTarget by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var invoicePhotoCameraPath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var invoicePhotoRevision by remember { mutableIntStateOf(0) }
+    LaunchedEffect(syncRevision){savedIds=store.ids();customers=customerStore.read();receiptRevision++;invoicePhotoRevision++}
     var pendingInvoicePhotoDelete by remember { mutableStateOf<Pair<String,File>?>(null) }
     pendingInvoicePhotoDelete?.let { (invoiceId,file) ->
         AlertDialog(onDismissRequest={pendingInvoicePhotoDelete=null},title={Text("حذف صورة الفاتورة؟")},
@@ -435,7 +442,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }
         Thread {
             val result = runCatching {
+                val a=GoogleAccountSession.current(context)?:error("Account required")
                 val drive = DriveBackupStore(token)
+                drive.verifyAccount(a.email)
                 if (restore) {
                     val downloaded = File.createTempFile("cloud-restore-", ".backup", context.cacheDir)
                     try { drive.downloadLatest(downloaded); downloaded }
@@ -475,6 +484,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         } else { cloudBusy = false; notice = "تم إلغاء التفويض" }
     }
     fun startCloud(restore: Boolean) {
+        if(GoogleAccountSession.current(context)==null){notice="سجّل الدخول بحساب Google أولًا";return}
         cloudRestore = restore
         cloudBusy = true
         driveSession.authorize({ runCloud(it) }, { pending ->
@@ -631,7 +641,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }.onFailure{notice="رقم الكشف موجود بالفعل أو تعذر التحقق منه"}
     }
     if(numberPicker){
-        val result=remember(savedIds){runCatching{store.ids().map{store.read(it)}}}
+        val result=remember(savedIds,syncRevision){runCatching{store.ids().map{store.read(it)}}}
         val matches=result.getOrDefault(emptyList()).filter{numberChoice.isBlank()||collectionNumberKey(it.number).contains(collectionNumberKey(numberChoice))}.sortedByDescending{it.date}
         val exact=result.getOrDefault(emptyList()).filter{collectionNumberKey(it.number)==collectionNumberKey(numberChoice)&&numberChoice.isNotBlank()}
         AlertDialog(onDismissRequest={numberPicker=false},title={Text("اختيار رقم الكشف")},text={
@@ -665,7 +675,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     var showPrintPicker by remember{mutableStateOf(false)}
     if(showPrintPicker){
         var printQuery by remember{mutableStateOf("")}
-        val stored=remember{store.ids().map{runCatching{store.read(it)}}}
+        val stored=remember(syncRevision){store.ids().map{runCatching{store.read(it)}}}
         val saved=stored.mapNotNull{it.getOrNull()}.filter{it.invoices.isNotEmpty()&&it.agentName.isNotBlank()&&it.agentCode.isNotBlank()}.sortedByDescending{it.date}
         val currentSaved=saved.firstOrNull{it.id==sheet.id}
         val showCurrent=printable&&currentSaved!=sheet
@@ -728,12 +738,12 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }){Text("تصدير PDF")}}
     )
     BackHandler(enabled=section!=3 || cloudBusy) {
-        if(!cloudBusy) { if(section==4&&historyCustomer!=null){historyCustomer=null;section=4}else section=if(section in listOf(2,6,8,9,10))5 else 3 }
+        if(!cloudBusy) { if(section==4&&historyCustomer!=null){historyCustomer=null;section=4}else section=if(section in listOf(2,6,8,9,10,11,12))5 else 3 }
     }
     val keyboardVisible=WindowInsets.ime.getBottom(LocalDensity.current)>0
     val showAddFab=!cloudBusy&&!keyboardVisible&&section in listOf(0,1,3,4,5,7)&&historyCustomer==null
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-        CompactCashHeader(if(section==0)agent else defaultAgent, toggleAppearance)
+        CompactCashHeader((if(section==0)agent else defaultAgent).ifBlank { googleAccount?.let{it.name.ifBlank{it.email}} ?: "الحساب" }, toggleAppearance, {if(!cloudBusy)section=11})
         Box(Modifier.weight(1f).fillMaxWidth()){
         key(section) {
         val contentScroll=rememberScrollState()
@@ -753,7 +763,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 SectionTitle("آخر الكشوف",Modifier.weight(1f))
                 TextButton(onClick={section=1}){Text("عرض الكل")}
             }
-            val latest=remember(savedIds){savedIds.map{runCatching{store.read(it)}}}
+            val latest=remember(savedIds,syncRevision){savedIds.map{runCatching{store.read(it)}}}
             if(latest.any{it.isFailure})Text("تعذر قراءة بعض الكشوف",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
             val recent=latest.mapNotNull{it.getOrNull()}.sortedByDescending{it.date}.take(3)
             if(recent.isEmpty())CashEmptyState("مفيش كشوف محفوظة بعد","سجل أول تحصيل علشان يظهر هنا.")
@@ -763,7 +773,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             val selected=historyCustomer
             if(selected!=null){
                 PageHeading(selected.name,"سجل العميل في الكشوف المحفوظة")
-                val read=remember(savedIds,selected.id){runCatching{savedIds.map{store.read(it)}}}
+                val read=remember(savedIds,selected.id,syncRevision){runCatching{savedIds.map{store.read(it)}}}
                 if(read.isFailure) Text("تعذر قراءة بعض الكشوف؛ لا يمكن عرض إجمالي موثوق.",color=MaterialTheme.colorScheme.error)
                 else {
                     val rows=read.getOrThrow().flatMap{saved->saved.invoices.filter{it.customer.id==selected.id}.map{saved to it}}.sortedByDescending{it.first.date}
@@ -806,8 +816,12 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         if(section == 5) {
             PageHeading("الإعدادات","إدارة الحساب والتطبيق")
             CashAgentProfileCard(defaultAgent,defaultCode){section=8}
-            SettingsGroup("الحساب والنسخ الاحتياطي"){
-                SettingsRow("Google Drive والنسخ الاحتياطي",R.drawable.ht_storage){section=2}
+            SettingsGroup("الحساب والتخزين"){
+                SettingsRow(if(googleAccount==null)"تسجيل الدخول / الحساب" else "حساب Google",R.drawable.ht_person){section=11}
+                CashDivider()
+                SettingsRow("التخزين والمزامنة",R.drawable.ht_storage){section=12}
+                CashDivider()
+                SettingsRow("النسخ الاحتياطي والاستعادة",R.drawable.ht_box){section=2}
             }
             SettingsGroup("التطبيق"){
                 SettingsRow("المظهر الفاتح والداكن",R.drawable.nav_settings){toggleAppearance()}
@@ -819,6 +833,8 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 SettingsRow("حول التطبيق",R.drawable.ht_info){section=6}
             }
         }
+        if(section == 11){CashAccountPanel(activity,{accountRevision++},{section=12})}
+        if(section == 12){CashStoragePanel(activity,{section=11})}
         if(section == 9){CashUpdatesScreen(updateSession)}
         if(section == 10){CashInboxScreen(updateSession)}
         if(section == 8){
@@ -1019,6 +1035,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             }
         }
         if(section == 2) {
+            var localBackups by remember{mutableStateOf(CashLocalBackups.list(context))}
+            val localScope=rememberCoroutineScope()
+            var localBackupBusy by remember{mutableStateOf(false)}
             PageHeading("النسخ الاحتياطي","حماية واستعادة بيانات التحصيل")
             FormGroup("حماية النسخ الاحتياطية"){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -1035,9 +1054,20 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 OutlinedButton(enabled=(!backupEncrypt||backupPassword.length>=8)&&!cloudBusy,onClick={backup.launch("CashTracker-backup-"+LocalDate.now()+(if(backupEncrypt) ".ctbackup" else ".zip"))},modifier=Modifier.fillMaxWidth()){Text("تصدير نسخة احتياطية")}
                 OutlinedButton(enabled=!cloudBusy,onClick={restoreBackup.launch(arrayOf("*/*"))},modifier=Modifier.fillMaxWidth()){Text("استعادة نسخة احتياطية")}
             }
+            FormGroup("النسخ اليومية الخاصة"){
+                Button(enabled=!localBackupBusy&&!cloudBusy,onClick={localBackupBusy=true;localScope.launch{try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){CashLocalBackups.create(context)};localBackups=CashLocalBackups.list(context);notice="تم إنشاء نسخة محلية"}catch(_:Exception){notice="تعذر حفظ النسخة"}finally{localBackupBusy=false}}},modifier=Modifier.fillMaxWidth()){Text("إنشاء نسخة داخل التطبيق")}
+                localBackups.forEach{file->
+                    var confirmRestore by remember(file){mutableStateOf(false)}
+                    DetailLine("نسخة محلية",java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.lastModified())))
+                    TextButton(enabled=!localBackupBusy&&!cloudBusy,onClick={confirmRestore=true}){Text("استعادة (دون استبدال بيانات متعارضة)")}
+                    if(confirmRestore)AlertDialog(onDismissRequest={confirmRestore=false},title={Text("استعادة النسخة المحلية؟")},text={Text("لن تُستبدل بيانات مختلفة تلقائيًا.")},confirmButton={TextButton(onClick={confirmRestore=false;localBackupBusy=true;localScope.launch{try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){file.inputStream().use{BackupRestore.restore(context,it)}};activity.recreate()}catch(_:Exception){notice="تعذرت الاستعادة بسبب اختلاف البيانات"}finally{localBackupBusy=false}}}){Text("استعادة")}},dismissButton={TextButton(onClick={confirmRestore=false}){Text("إلغاء")}})
+                }
+            }
             FormGroup("Google Drive"){
-                Button(enabled=!cloudBusy&&(!backupEncrypt||backupPassword.length>=8),onClick={startCloud(false)},modifier=Modifier.fillMaxWidth()){Text(if(backupEncrypt) "رفع نسخة مشفرة" else "رفع نسخة احتياطية")}
-                OutlinedButton(enabled=!cloudBusy,onClick={startCloud(true)},modifier=Modifier.fillMaxWidth()){Text("استعادة أحدث نسخة")}
+                DetailLine("الحساب",googleAccount?.email ?: "غير مسجل")
+                if(googleAccount==null)TextButton(onClick={section=11}){Text("تسجيل الدخول")}
+                Button(enabled=googleAccount!=null&&!cloudBusy&&(!backupEncrypt||backupPassword.length>=8),onClick={startCloud(false)},modifier=Modifier.fillMaxWidth()){Text(if(backupEncrypt) "رفع نسخة مشفرة" else "رفع نسخة احتياطية")}
+                OutlinedButton(enabled=googleAccount!=null&&!cloudBusy,onClick={startCloud(true)},modifier=Modifier.fillMaxWidth()){Text("استعادة أحدث نسخة")}
                 if(cloudBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         }
@@ -1045,7 +1075,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             var sheetQuery by remember { mutableStateOf("") }
             OutlinedTextField(sheetQuery,{sheetQuery=it},placeholder={Text("بحث برقم الكشف أو التاريخ أو المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true,
                 leadingIcon={Icon(painterResource(R.drawable.ht_search),null)},shape=RoundedCornerShape(12.dp))
-            val reads=remember(savedIds){savedIds.map{runCatching{store.read(it)}}}
+            val reads=remember(savedIds,syncRevision){savedIds.map{runCatching{store.read(it)}}}
             if(reads.any{it.isFailure})Text("تعذر قراءة بعض الكشوف",color=MaterialTheme.colorScheme.error)
             val visible=reads.mapNotNull{it.getOrNull()}.filter{saved->sheetQuery.isBlank()||CatalogSearch.normalize(saved.number+" "+saved.date+" "+saved.agentName).contains(CatalogSearch.normalize(sheetQuery.trim()))}.sortedByDescending{it.date}
             SectionTitle("الكشوف المحفوظة ("+visible.size+")")
@@ -1093,7 +1123,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 }
             }
         }else if(!cloudBusy){
-            TextButton(onClick={if(section==4&&historyCustomer!=null)historyCustomer=null else section=if(section in listOf(2,6,8,9,10))5 else 3},modifier=Modifier.fillMaxWidth()){Text("رجوع")}
+            TextButton(onClick={if(section==4&&historyCustomer!=null)historyCustomer=null else section=if(section in listOf(2,6,8,9,10,11,12))5 else 3},modifier=Modifier.fillMaxWidth()){Text("رجوع")}
         }
     }
 }

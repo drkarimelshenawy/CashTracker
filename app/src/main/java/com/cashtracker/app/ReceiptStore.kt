@@ -10,7 +10,7 @@ class ReceiptStore(private val context: Context, private val invoicePhotos:Boole
         return File(context.filesDir, (if(invoicePhotos)"invoice-photos" else "receipts")+"/$paymentId").apply { mkdirs() }
     }
     fun list(paymentId: String): List<File> = directory(paymentId).listFiles().orEmpty().filter { it.isFile && !it.name.endsWith(".tmp") }.sortedBy { it.name }
-    @Synchronized fun add(paymentId: String, uri: Uri): File {
+    @Synchronized fun add(paymentId: String, uri: Uri): File = synchronized(CashDataLock.lock) {
         val type = context.contentResolver.getType(uri)
         if(invoicePhotos)require(type in setOf("image/jpeg","image/png","image/webp"))
         val ext = when(type) { "image/jpeg" -> "jpg"; "image/png" -> "png"; "application/pdf" -> "pdf"; "image/webp" -> "webp"; else -> error("Unsupported receipt format") }
@@ -37,12 +37,13 @@ class ReceiptStore(private val context: Context, private val invoicePhotos:Boole
             val hash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
             val target = File(dir,"$hash.$ext")
             if (!target.exists()) check(tmp.renameTo(target))
+            runCatching{CashSyncPrefs.queue(context)}
             return target
         } finally { tmp.delete() }
     }
-    @Synchronized fun remove(ownerId:String,file:File){
+    @Synchronized fun remove(ownerId:String,file:File)=synchronized(CashDataLock.lock){
         val dir=directory(ownerId).canonicalFile
         require(file.canonicalFile.parentFile==dir && file in list(ownerId))
-        check(file.delete())
+        check(file.delete());runCatching{CashSyncPrefs.queue(context)}
     }
 }

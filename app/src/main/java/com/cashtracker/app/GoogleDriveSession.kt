@@ -9,7 +9,9 @@ import com.google.android.gms.common.api.Scope
 class GoogleDriveSession(private val activity: Activity) {
     private val client = Identity.getAuthorizationClient(activity)
     fun authorize(onToken: (String) -> Unit, onResolution: (android.app.PendingIntent) -> Unit, onError: (Exception) -> Unit) {
+        val a=GoogleAccountSession.current(activity)?:run{onError(IllegalStateException("Google account required"));return}
         val request = AuthorizationRequest.builder()
+            .setAccount(android.accounts.Account(a.email,"com.google"))
             .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.file")))
             .build()
         client.authorize(request).addOnSuccessListener { result ->
@@ -17,13 +19,13 @@ class GoogleDriveSession(private val activity: Activity) {
                 val pending = result.pendingIntent
                 if (pending != null) onResolution(pending) else onError(IllegalStateException("Missing authorization resolution"))
             } else {
-                val token = result.accessToken
+                val token = runCatching{DriveAuthorization.grantedToken(result)}.getOrNull()
                 if (!token.isNullOrBlank()) onToken(token) else onError(IllegalStateException("Missing access token"))
             }
         }.addOnFailureListener { onError(it) }
     }
     fun complete(data: Intent?): String {
         requireNotNull(data)
-        return requireNotNull(client.getAuthorizationResultFromIntent(data).accessToken)
+        return DriveAuthorization.grantedToken(client.getAuthorizationResultFromIntent(data))
     }
 }

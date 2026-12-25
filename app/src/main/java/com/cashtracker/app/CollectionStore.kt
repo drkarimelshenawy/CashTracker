@@ -10,13 +10,13 @@ import java.time.LocalDate
 
 class DuplicateCollectionNumberException: IllegalArgumentException("Duplicate collection number")
 
-class CollectionStore(context: Context) {
+class CollectionStore(private val context: Context) {
     private val dir = File(context.filesDir, "collections").apply { mkdirs() }
     private fun file(id: String): AtomicFile {
         require(id.matches(Regex("[a-zA-Z0-9-]{1,80}")))
         return AtomicFile(File(dir, "$id.json"))
     }
-    @Synchronized fun save(sheet: CollectionSheet) {
+    @Synchronized fun save(sheet: CollectionSheet):Unit = synchronized(CashDataLock.lock) {
         val target = file(sheet.id)
         val key=collectionNumberKey(sheet.number)
         val existing=if(sheet.id in ids()) read(sheet.id) else null
@@ -25,8 +25,9 @@ class CollectionStore(context: Context) {
         val stream = target.startWrite()
         try { stream.write(bytes); target.finishWrite(stream) }
         catch (e: Exception) { target.failWrite(stream); throw e }
+        runCatching{CashSyncPrefs.queue(context)}
     }
-    @Synchronized fun read(id: String): CollectionSheet = decode(JSONObject(String(file(id).readFully(), Charsets.UTF_8)))
+    @Synchronized fun read(id: String): CollectionSheet = synchronized(CashDataLock.lock){decode(JSONObject(String(file(id).readFully(), Charsets.UTF_8)))}
     @Synchronized fun ids(): List<String> = dir.listFiles().orEmpty().mapNotNull {
         when {
             it.name.endsWith(".json") -> it.name.removeSuffix(".json")

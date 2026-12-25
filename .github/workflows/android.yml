@@ -24,9 +24,34 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
+      - name: Build with existing signing and Firebase configuration when provisioned
+        env:
+          FIREBASE_JSON: ${{ secrets.CASHTRACKER_FIREBASE_JSON }}
+          KEYSTORE_BASE64: ${{ secrets.CASHTRACKER_KEYSTORE_BASE64 }}
+          CASHTRACKER_STORE_PASSWORD: ${{ secrets.CASHTRACKER_STORE_PASSWORD }}
+          CASHTRACKER_KEY_ALIAS: ${{ secrets.CASHTRACKER_KEY_ALIAS }}
+          CASHTRACKER_KEY_PASSWORD: ${{ secrets.CASHTRACKER_KEY_PASSWORD }}
+        run: |
+          args=()
+          if [ -n "$FIREBASE_JSON" ]; then
+            printf '%s' "$FIREBASE_JSON" > app/google-services.json
+            args+=(-PcashtrackerAppCore=true)
+          fi
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            export CASHTRACKER_KEYSTORE="$RUNNER_TEMP/cashtracker.jks"
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$CASHTRACKER_KEYSTORE"
+            chmod 600 "$CASHTRACKER_KEYSTORE"
+            if [ -z "$CASHTRACKER_KEY_PASSWORD" ]; then export CASHTRACKER_KEY_PASSWORD="$CASHTRACKER_STORE_PASSWORD"; fi
+            gradle :app:testDebugUnitTest :app:assembleRelease "${args[@]}" --stacktrace
+            mkdir -p delivery
+            cp app/build/outputs/apk/release/app-release.apk delivery/CashTracker-1.0.3.apk
+          else
+            gradle :app:testDebugUnitTest :app:assembleDebug "${args[@]}" --stacktrace
+            mkdir -p delivery
+            cp app/build/outputs/apk/debug/app-debug.apk delivery/CashTracker-1.0.3-debug.apk
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: CashTracker-1.0.1-home-print-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: CashTracker-1.0.3
+          path: delivery/*.apk
           if-no-files-found: error
