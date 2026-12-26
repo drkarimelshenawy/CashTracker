@@ -32,6 +32,20 @@ internal class DailySalesStore(private val context:Context) {
         if(!exists(f))emptyList() else decodeCatalog(read(f))
     }
 
+    /** Seed the shipped company template only for an uninitialized account workspace.
+     * A saved empty/custom catalog is intentional and must not be replaced. */
+    fun catalogOrInitialize():List<Product> = synchronized(CashDataLock.lock){
+        CashVault.checkActive(context)
+        val file=File(root,CATALOG)
+        if(exists(file))return@synchronized decodeCatalog(read(file))
+        val initial=DailySalesCatalog.companyTemplate()
+        val encoded=encodeCatalog(initial)
+        decodeCatalog(encoded)
+        write(file,encoded)
+        runCatching{CashSyncPrefs.queue(context)}
+        initial
+    }
+
     fun saveCatalog(products:List<Product>,expected:List<Product>) = synchronized(CashDataLock.lock){
         CashVault.checkActive(context)
         val latest=catalog()
