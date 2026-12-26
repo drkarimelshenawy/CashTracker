@@ -71,15 +71,15 @@ class CompactCollectionCardsUiTest {
         text(cashMoney(BigDecimal("1100"))).assertIsDisplayed()
         text(cashMoney(BigDecimal("800"))).assertIsDisplayed()
         text(cashMoney(BigDecimal("250"))).assertIsDisplayed()
-        text("توريد الكشف").performClick()
+        compose.onNodeWithText("توريد الكشف").performClick()
         compose.runOnIdle{assertEquals("remit",action)}
-        text("الوصولات").performClick()
+        compose.onNodeWithText("الوصولات").performClick()
         compose.runOnIdle{assertEquals("history",action)}
-        text("طباعة / PDF").performClick()
+        compose.onNodeWithText("طباعة / PDF").performClick()
         compose.runOnIdle{assertEquals("print",action)}
-        text("حذف الكشف").performClick()
+        compose.onNodeWithText("حذف الكشف").performClick()
         compose.runOnIdle{assertEquals("delete",action)}
-        text("كشف 44").performClick()
+        compose.onNode(hasClickAction() and hasText("كشف 44")).performClick()
         compose.runOnIdle{assertEquals("open",action)}
     }
 
