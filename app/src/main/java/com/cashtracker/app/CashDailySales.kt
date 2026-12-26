@@ -178,11 +178,17 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
         }
         if(tab==0||tab==1){
             if(tab==1){
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    Button(onClick={addingProduct=true},modifier=Modifier.weight(1f)){Text("إضافة صنف")}
-                    OutlinedButton(onClick={importCatalogue.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","text/csv","text/plain","application/octet-stream"))},modifier=Modifier.weight(1f)){Text("استيراد Excel")}
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
+                    Button(onClick={addingProduct=true},modifier=Modifier.weight(1f),shape=RoundedCornerShape(8.dp),contentPadding=PaddingValues(4.dp)){Text("إضافة صنف",style=MaterialTheme.typography.labelMedium)}
+                    OutlinedButton(onClick={importCatalogue.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","text/csv","text/plain","application/octet-stream"))},modifier=Modifier.weight(1f),shape=RoundedCornerShape(8.dp),contentPadding=PaddingValues(4.dp)){Text("استيراد Excel",style=MaterialTheme.typography.labelMedium)}
+                    var menu by remember{mutableStateOf(false)}
+                    Box{
+                        TextButton(onClick={menu=true},contentPadding=PaddingValues(horizontal=4.dp)){Text("⋮",style=MaterialTheme.typography.titleLarge)}
+                        DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                            DropdownMenuItem(text={Text("إضافة قائمة الشركة (86 صنفًا)")},onClick={menu=false;templateConfirm=true})
+                        }
+                    }
                 }
-                TextButton(onClick={templateConfirm=true},modifier=Modifier.fillMaxWidth()){Text("إضافة قائمة الشركة الجاهزة (86 صنفًا)")}
             }
             val colors=MaterialTheme.colorScheme
             Row(Modifier.fillMaxWidth().heightIn(min=40.dp).background(colors.surface,RoundedCornerShape(8.dp)).border(1.dp,colors.outlineVariant,RoundedCornerShape(8.dp)).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -241,17 +247,21 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
             val all=reportList.getOrNull().orEmpty()
             val now=LocalDate.now()
             val visible=all.filter{r->when(period){0->r.date==now;1->!r.date.isBefore(now.minusDays(6))&&!r.date.isAfter(now);2->r.date.year==now.year&&r.date.month==now.month;else->true}}
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf("اليوم","أسبوع","الشهر","الكل").forEachIndexed{i,t->FilterChip(selected=period==i,onClick={period=i},label={Text(t)})}
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                listOf("اليوم","أسبوع","الشهر","الكل").forEachIndexed{i,t->SalesFilter(t,period==i){period=i}}
             }
             val totals=visible.flatMap{it.rows}.filter{it.quarters>0}.groupBy{Triple(it.product.id,it.product.name,it.product.unit())}.map{(k,v)->k to v.sumOf{it.quarters.toLong()}}.sortedBy{it.first.second}
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                item{Text("الكشوف المحفوظة (${visible.size})",style=MaterialTheme.typography.titleMedium)}
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                item{Text("الكشوف المحفوظة (${visible.size})",style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)}
                 if(reportList.isFailure)item{Text("تعذر قراءة سجل المبيعات",color=MaterialTheme.colorScheme.error)}
                 if(visible.isEmpty())item{Text("لا توجد كشوف في الفترة المختارة")}
                 items(visible,key={it.agentCode+":"+it.date}){r->Card(Modifier.fillMaxWidth()){
-                    Column(Modifier.padding(12.dp)){
-                        Text("كشف ${r.date}",style=MaterialTheme.typography.titleMedium);Text(r.agentName+" • ${r.soldCount} صنفًا مباعًا",style=MaterialTheme.typography.bodySmall)
+                    Column(Modifier.padding(horizontal=8.dp,vertical=4.dp)){
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                            Text("كشف ${r.date}",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.Bold)
+                            Text("${r.soldCount} صنف مباع",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary)
+                        }
+                        Text(r.agentName,style=MaterialTheme.typography.bodySmall)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                             TextButton(onClick={reportResult=Result.success(r);tab=0;expanded=null;group=null;query=""}){Text("فتح الكشف")}
                             TextButton(onClick={print(r)}){Text("طباعة")}
@@ -259,7 +269,7 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
                         }
                     }
                 }}
-                item{Text("إجمالي الكميات لكل صنف ووحدة",style=MaterialTheme.typography.titleMedium)}
+                item{Text("إجمالي الكميات لكل صنف ووحدة",style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)}
                 items(totals){(k,q)->
                     Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
                         Text(k.second,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
