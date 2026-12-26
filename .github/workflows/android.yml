@@ -6,7 +6,7 @@ on:
     paths:
       - '.github/workflows/android.yml'
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -58,20 +58,3 @@ jobs:
           name: CashTracker-1.0.8-local-signing-bundle
           path: delivery/
           if-no-files-found: error
-      - name: Verify and publish official 1.0.8 signed APK
-        if: ${{ hashFiles('delivery/CashTracker-1.0.8.apk') != '' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          APK=delivery/CashTracker-1.0.8.apk
-          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee signing-check.txt
-          grep -Fx 'Signer #1 certificate SHA-256 digest: ac23771d589349972ed73c37fe3793c5c22b57484d5d1dfbf3c18ab963827349' signing-check.txt
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.cashtracker.app' versionCode='9' versionName='1.0.8'"
-          sha256sum "$APK"
-          if gh release view v1.0.8 >/dev/null 2>&1; then
-            echo 'Existing tag or release; do not overwrite.' >&2
-            exit 1
-          fi
-          gh release create v1.0.8 "$APK" --target "$GITHUB_SHA" --title 'CashTracker 1.0.8' --notes 'تسجيل الدخول وربط الحساب تلقائيًا وإظهار إعادة التأكيد فقط إذا تعذر الربط.' --latest
