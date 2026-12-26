@@ -120,6 +120,19 @@ internal object CashLicenseRuntime {
         }
     }
     fun confirmedStatus(c:Context)=synchronized(lock){resolve(raw(c))?.confirmedStatus?:LicenseStatusContract.Outcome.UNKNOWN}
+    data class SettingsInfo(val email:String,val lease:LeaseGate.DisplayInfo,val lastConfirmed:LicenseStatusContract.Outcome)
+    /** Passive read. The gate remains authoritative; no renewal, network request or anchor mutation. */
+    fun settingsInfo(c:Context):SettingsInfo?=synchronized(lock){
+        runCatching{
+            val context=raw(c)
+            val s=resolve(context)?:return@synchronized null
+            if(s.denied)return@synchronized null
+            val account=GoogleAccountSession.current(context)?:return@synchronized null
+            val info=s.gate.displayInfo(s.anchor,binding(s),s.storage.clock())?:return@synchronized null
+            if(identity(context)!=s.identity||session!==s)return@synchronized null
+            SettingsInfo(account.email,info,s.confirmedStatus)
+        }.getOrNull()
+    }
     fun clearForSignOut(c:Context){synchronized(lock){
         session?.let{it.denied=true;it.anchor=null};session=null
         AndroidLeaseSupport(raw(c)).clear()
