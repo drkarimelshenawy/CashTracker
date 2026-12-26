@@ -61,7 +61,7 @@ class DailySalesStorageTest {
         val result=DailySalesImport.products(ByteArrayInputStream(csv.toByteArray()))
         assertEquals(1,result.size)
         assertEquals(DailySalesPolicy.Category.SPICES,result.single().category)
-        assertEquals("24",result.single().caseConfiguration)
+        assertEquals("",result.single().caseConfiguration)
         val invalid="اسم الصنف,الوحدة\nأرز,بالتة\n"
         assertTrue(runCatching{DailySalesImport.products(ByteArrayInputStream(invalid.toByteArray()))}.isFailure)
     }

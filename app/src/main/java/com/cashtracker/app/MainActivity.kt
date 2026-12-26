@@ -992,9 +992,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             val pagerSheets=remember(savedIds,syncRevision,deletionRevision,remittanceRevision){savedIds.mapNotNull{runCatching{store.read(it)}.getOrNull()}}
             CashCurrentCollectionPager(sheet,pagerSheets,::openRemittance)
             CashHomeActions(onAdd={openCollectionEntry()},onPrint={showPrintPicker=true})
-            OutlinedButton(onClick={if(!cloudBusy)section=13},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)){
-                Icon(painterResource(R.drawable.nav_reports),null,Modifier.size(21.dp));Spacer(Modifier.width(8.dp));Text("المبيعات اليومية")
-            }
+            CashDailySalesHomeCard(defaultAgent,defaultCode,syncRevision,enabled=!cloudBusy,onOpen={section=13})
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 SectionTitle("آخر الكشوف",Modifier.weight(1f))
                 TextButton(onClick={section=1}){Text("عرض الكل")}

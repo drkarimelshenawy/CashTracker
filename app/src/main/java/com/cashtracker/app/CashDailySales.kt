@@ -89,7 +89,7 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
     val importCatalogue=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null)runCatching{context.contentResolver.openInputStream(uri)!!.use{DailySalesImport.products(it)}}.onSuccess{
             importPending=it
-        }.onFailure{notify("تعذر قراءة قائمة Excel أو CSV. استخدم أعمدة اسم الصنف والتصنيف والعلامة التجارية وتكوين العبوة.")}
+        }.onFailure{notify("تعذر قراءة قائمة Excel أو CSV. استخدم أعمدة اسم الصنف والتصنيف والعلامة التجارية.")}
     }
     val exportPdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->
         val report=pdfTarget;pdfTarget=null
@@ -198,7 +198,7 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
             LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 items(visible,key={it.id}){p->OutlinedCard(Modifier.fillMaxWidth()){
                     Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){
-                        Column(Modifier.weight(1f)){Text(p.name,style=MaterialTheme.typography.titleSmall);Text(p.category.label+"، "+p.unit().label,style=MaterialTheme.typography.bodySmall);if(p.caseConfiguration.isNotBlank())Text(p.caseConfiguration,style=MaterialTheme.typography.bodySmall)}
+                        Column(Modifier.weight(1f)){Text(p.name,style=MaterialTheme.typography.titleSmall);Text(p.category.label+"، "+p.unit().label,style=MaterialTheme.typography.bodySmall)}
                         TextButton(onClick={editProduct=p},contentPadding=PaddingValues(horizontal=6.dp)){Text("تعديل")}
                         TextButton(onClick={removeProduct=p},contentPadding=PaddingValues(horizontal=6.dp)){Text("حذف",color=MaterialTheme.colorScheme.error)}
                     }
@@ -301,7 +301,6 @@ private fun SalesProductDialog(existing:Product?,onDismiss:()->Unit,onSave:(Prod
     var name by remember(existing?.id){mutableStateOf(existing?.name.orEmpty())}
     var brand by remember(existing?.id){mutableStateOf(existing?.brand.orEmpty())}
     var category by remember(existing?.id){mutableStateOf(existing?.category?:Category.PULSES)}
-    var config by remember(existing?.id){mutableStateOf(existing?.caseConfiguration.orEmpty())}
     var menu by remember{mutableStateOf(false)}
     AlertDialog(onDismissRequest=onDismiss,title={Text(if(existing==null)"إضافة صنف" else "تعديل الصنف")},text={
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -314,7 +313,43 @@ private fun SalesProductDialog(existing:Product?,onDismiss:()->Unit,onSave:(Prod
                 }
             }
             Text("الوحدة: "+category.unit.label+if(category.increment==1)" • تقبل الأرباع" else " • أعداد صحيحة فقط",style=MaterialTheme.typography.bodySmall)
-            OutlinedTextField(config,{if(it.length<=80)config=it},label={Text("تكوين العبوة (اختياري)")},singleLine=true)
         }
-    },confirmButton={TextButton(enabled=name.isNotBlank(),onClick={onSave(Product(existing?.id?:UUID.randomUUID().toString(),name,brand,category,if(existing!=null&&category==existing.category)existing.printGroup else category.label,config))}){Text("حفظ")}},dismissButton={TextButton(onClick=onDismiss){Text("إلغاء")}})
+    },confirmButton={TextButton(enabled=name.isNotBlank(),onClick={onSave(Product(existing?.id?:UUID.randomUUID().toString(),name,brand,category,if(existing!=null&&category==existing.category)existing.printGroup else category.label,""))}){Text("حفظ")}},dismissButton={TextButton(onClick=onDismiss){Text("إلغاء")}})
+}
+
+/** Sales is an independent Home entry. Reading the status never creates or writes a sheet. */
+@Composable
+internal fun CashDailySalesHomeCard(agentName:String,agentCode:String,syncRevision:Long,enabled:Boolean,onOpen:()->Unit){
+    val context=LocalContext.current
+    val today=LocalDate.now()
+    val state=remember(context,agentName,agentCode,syncRevision,today){runCatching{
+        val store=DailySalesStore(context)
+        val products=store.catalog()
+        if(products.isEmpty())"ابدأ بإضافة قائمة الأصناف"
+        else if(agentName.isBlank()||agentCode.isBlank())"أكمل بيانات المندوب"
+        else {
+            val report=store.open(agentName,agentCode,today)
+            "${report.soldCount} من ${report.rows.size} صنفًا مباعًا اليوم"
+        }
+    }}
+    SalesHomeCard(state.getOrElse{"تعذر قراءة حالة المبيعات"},enabled,onOpen)
+}
+
+@Composable
+internal fun SalesHomeCard(subtitle:String,enabled:Boolean,onOpen:()->Unit){
+    val colors=MaterialTheme.colorScheme
+    OutlinedCard(onClick=onOpen,enabled=enabled,modifier=Modifier.fillMaxWidth().testTag("home-sales-card"),shape=RoundedCornerShape(15.dp),border=BorderStroke(1.dp,colors.primary.copy(alpha=.35f)),colors=CardDefaults.outlinedCardColors(containerColor=colors.surface)){
+        Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+            Box(Modifier.size(44.dp).background(colors.primaryContainer,RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){
+                Icon(painterResource(R.drawable.ht_box),null,Modifier.size(25.dp),tint=colors.primary)
+            }
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                Text("المبيعات اليومية",style=MaterialTheme.typography.titleMedium)
+                Text(subtitle,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+            }
+            Surface(color=colors.primaryContainer,shape=RoundedCornerShape(9.dp)){
+                Text("فتح الكشف",Modifier.padding(horizontal=9.dp,vertical=7.dp),style=MaterialTheme.typography.labelMedium,color=colors.onPrimaryContainer)
+            }
+        }
+    }
 }

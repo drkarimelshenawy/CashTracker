@@ -100,7 +100,7 @@ internal object DailySalesPdf {
                     is Row.Item->{
                         borders()
                         val item=row.row;val p=item.product
-                        listOf(p.name,p.unit().label,p.caseConfiguration,if(item.quarters==0)"" else DailySalesPolicy.decimal(item.quarters)).forEachIndexed{i,t->
+                        listOf(p.name,p.unit().label,"",if(item.quarters==0)"" else DailySalesPolicy.decimal(item.quarters)).forEachIndexed{i,t->
                             drawText(t,xs[i]+3,y,xs[i+1]-xs[i]-6,h,i!=3,false,10f)
                         }
                         y+=h

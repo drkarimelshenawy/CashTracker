@@ -15,3 +15,8 @@ No changes to official distribution, package/signature, AppCore or existing fina
 - Historic details, per-unit product totals, separate A4 sales PDF and preview via Android printing. The existing collection PDF is unchanged.
 - Sales backup entries are path/JSON validated and old remote archives missing existing sales cannot silently erase them.
 - Source/JVM quantity harness passed; Android compilation, UI and storage regression are checked in the branch-specific validation workflow. No official release or publication.
+
+
+## Home card and simplified catalog
+- Dedicated home card shows the selected representative's daily count and opens the sales workspace. No duplicate bottom navigation.
+- Pack configuration is not entered, imported or printed as a value; the original column stays blank. Only the agreed sales unit and amount are used.

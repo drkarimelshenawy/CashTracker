@@ -28,7 +28,6 @@ internal object DailySalesImport {
         val name=index("اسم الصنف","الصنف","item name","name")
         val categoryIndex=index("الفئة","التصنيف","category")
         val brand=index("العلامة","العلامة التجارية","brand")
-        val config=index("تكوين العبوة","case configuration","عدد العبوات")
         require(name>=0&&categoryIndex>=0){"يجب أن يحتوي الملف على اسم الصنف والتصنيف"}
         fun parseCategory(raw:String)=when(key(raw)){
             "بقوليات","pulses"->Category.PULSES
@@ -41,7 +40,7 @@ internal object DailySalesImport {
         val result=rows.drop(1).filter{row->row.any{it.isNotBlank()}}.map{row->
             fun cell(i:Int)=row.getOrNull(i).orEmpty().trim()
             val cat=parseCategory(cell(categoryIndex))
-            Product(UUID.randomUUID().toString(),cell(name),cell(brand),cat,cat.label,cell(config))
+            Product(UUID.randomUUID().toString(),cell(name),cell(brand),cat,cat.label,"")
         }
         require(result.size in 1..2000)
         require(result.map{it.name.trim()}.distinct().size==result.size){"أسماء أصناف مكررة"}

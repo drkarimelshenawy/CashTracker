@@ -26,4 +26,12 @@ class DailySalesQuantityUiTest {
         compose.onNodeWithTag("sales-quantity-"+product.id).assertTextContains("2.5")
         compose.runOnIdle{assertEquals(10,value)}
     }
+    @Test fun salesHomeCardMakesDailySalesReachable(){
+        var opened=false
+        compose.setContent{MaterialTheme{SalesHomeCard("3 من 86 صنفًا مباعًا اليوم",true,{opened=true})}}
+        compose.onNodeWithText("المبيعات اليومية").assertExists()
+        compose.onNodeWithText("3 من 86 صنفًا مباعًا اليوم").assertExists()
+        compose.onNodeWithTag("home-sales-card").performClick()
+        compose.runOnIdle{assertEquals(true,opened)}
+    }
 }
