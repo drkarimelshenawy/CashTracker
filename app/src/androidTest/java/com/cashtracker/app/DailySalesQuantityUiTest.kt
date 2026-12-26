@@ -27,6 +27,24 @@ class DailySalesQuantityUiTest {
         compose.onNodeWithTag("sales-quantity-"+product.id).assertTextContains("2 ½")
         compose.runOnIdle{assertEquals(10,value)}
     }
+    @Test fun automaticallyLoadedCatalogCanBeFoundByStableArabicNumber(){
+        val base=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val root=java.io.File(base.cacheDir,"sales-number-ui-"+java.util.UUID.randomUUID()).apply{mkdirs()}
+        val context=licensedStorageFixture(base,root)
+        try{
+            compose.setContent{
+                MaterialTheme{
+                    CompositionLocalProvider(LocalCashVault provides context){
+                        CashDailySalesScreen("مندوب تجريبي","100",0L,{})
+                    }
+                }
+            }
+            compose.onNodeWithTag("sales-number-1").assertExists()
+            compose.onNodeWithTag("sales-search").performClick().performTextReplacement("٧٣")
+            compose.onNodeWithTag("sales-number-73").assertExists()
+            compose.onNodeWithTag("sales-number-1").assertDoesNotExist()
+        }finally{root.deleteRecursively()}
+    }
     @Test fun salesHomeCardMakesDailySalesReachable(){
         var opened=false
         compose.setContent{MaterialTheme{SalesHomeCard("3 من 86 صنفًا مباعًا اليوم",true,{opened=true})}}
