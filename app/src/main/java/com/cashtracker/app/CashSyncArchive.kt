@@ -13,11 +13,11 @@ import java.util.zip.ZipOutputStream
 /** Saved records are synced; the active draft and local representative settings stay local.
  * Snapshots are staged and validated, and every remote apply leaves a recovery copy. */
 internal object CashSyncArchive {
-    private val sources=listOf("collections","receipts","invoice-photos","customers.json",PermanentDeletion.FILE)
-    private fun valid(n:String)=n==PermanentDeletion.FILE||n=="customers.json"||n.matches(Regex("collections/[A-Za-z0-9-]{1,80}\\.json"))||n.matches(Regex("(receipts|invoice-photos)/[A-Za-z0-9-]{1,80}/[a-f0-9]{64}\\.(jpg|png|webp|pdf)"))
+    private val sources=listOf("collections","receipts","invoice-photos","customers.json",PermanentDeletion.FILE,"sales")
+    private fun valid(n:String)=DailySalesStore.isPath(n)||n==PermanentDeletion.FILE||n=="customers.json"||n.matches(Regex("collections/[A-Za-z0-9-]{1,80}\\.json"))||n.matches(Regex("(receipts|invoice-photos)/[A-Za-z0-9-]{1,80}/[a-f0-9]{64}\\.(jpg|png|webp|pdf)"))
     fun files(root:File):Map<String,File> = sources.flatMap{n->File(root,n).let{f->if(f.exists())f.walkTopDown().filter{it.isFile}.toList()else emptyList()}}.mapNotNull{f->
         val n=f.relativeTo(root).invariantSeparatorsPath
-        if(n.endsWith(".tmp"))null else {require(valid(n));require(f.canonicalPath.startsWith(root.canonicalPath+File.separator));n to f}
+        if(n.endsWith(".tmp")||(n.startsWith("sales/")&&(n.endsWith(".bak")||n.endsWith(".new"))))null else {require(valid(n));require(f.canonicalPath.startsWith(root.canonicalPath+File.separator));n to f}
     }.toMap().toSortedMap()
     fun digest(f:File,algorithm:String="SHA-256"):String{
         val md=MessageDigest.getInstance(algorithm);f.inputStream().use{i->val b=ByteArray(65536);while(true){val n=i.read(b);if(n<0)break;md.update(b,0,n)}}
@@ -31,7 +31,9 @@ internal object CashSyncArchive {
     fun snapshot(c:Context,dest:File):String=synchronized(CashDataLock.lock){
         recover(c)
         PermanentDeletion.scrub(c.filesDir)
+        DailySalesStore.recoverFiles(c.filesDir)
         val fs=files(c.filesDir);RemittanceReceiptValidation.validate(c.filesDir,fs.filterKeys{it.startsWith("collections/")}.values.map{CollectionStore.decode(JSONObject(it.readText()))});require(fs.size<=10000&&fs.values.sumOf{it.length()}<=512L*1024*1024)
+        fs.filterKeys{DailySalesStore.isPath(it)}.forEach{(n,f)->DailySalesStore.validateFile(n,f)}
         val before=hash(c.filesDir);write(c.filesDir,dest);check(before==hash(c.filesDir));before
     }
     fun write(root:File,zip:File){
@@ -51,6 +53,7 @@ internal object CashSyncArchive {
         require(File(stage,"cashtracker-version.txt").readText()=="CashTracker backup schema 1")
         val sheets=mutableListOf<com.cashtracker.app.domain.CollectionSheet>()
         files(stage).forEach{(n,f)->when{
+            DailySalesStore.isPath(n)->DailySalesStore.validateFile(n,f)
             n==PermanentDeletion.FILE->DeletedIds.parse(JSONObject(f.readText()))
             n=="customers.json"->{val a=JSONArray(f.readText());val ids=mutableSetOf<String>();for(i in 0 until a.length()){val j=a.getJSONObject(i);require(ids.add(j.getString("id")));require(j.getString("name").isNotBlank());j.getString("code")}}
             n.startsWith("collections/")->{val s=CollectionStore.decode(JSONObject(f.readText()));require(s.id+".json"==f.name);sheets.add(s)}
@@ -81,6 +84,8 @@ internal object CashSyncArchive {
     }
     fun apply(c:Context,stage:File,expected:String,remoteHash:String)=synchronized(CashDataLock.lock){
         recover(c);require(hash(c.filesDir)==expected);require(hash(stage)==remoteHash)
+        // An older client/archive cannot silently erase newly recorded sales.
+        if(files(c.filesDir).keys.filter{DailySalesStore.isPath(it)}.any{!File(stage,it).isFile})throw CashStorageConflict()
         val localDeleted=PermanentDeletion.read(c.filesDir)
         val remoteDeleted=PermanentDeletion.read(stage)
         // A stale remote without all known markers must never replace local data.

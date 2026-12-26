@@ -11,5 +11,5 @@ internal object CashNavigationPolicy {
         section in settingsChildren -> 5
         else -> 3
     }
-    fun isSubpage(section:Int,customerHistory:Boolean)=section==0||section in settingsChildren||(section==4&&customerHistory)
+    fun isSubpage(section:Int,customerHistory:Boolean)=section==0||section==13||section in settingsChildren||(section==4&&customerHistory)
 }

@@ -1,0 +1,68 @@
+package com.cashtracker.app
+
+import android.content.ContextWrapper
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.time.LocalDate
+import java.util.UUID
+import com.cashtracker.app.domain.*
+import java.math.BigDecimal
+
+class DailySalesStorageTest {
+    @Test fun independentDailyTotalsRetainSnapshotsAndBackup(){
+        val base=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=File(base.cacheDir,"sales-test-"+UUID.randomUUID()).apply{mkdirs()}
+        fun sandbox(name:String)=object:ContextWrapper(base){
+            override fun getFilesDir()=File(root,"$name-files").apply{mkdirs()}
+            override fun getCacheDir()=File(root,"$name-cache").apply{mkdirs()}
+        }
+        val context=sandbox("first")
+        try{
+            val store=DailySalesStore(context)
+            assertTrue(store.catalog().isEmpty())
+            val catalog=DailySalesCatalog.companyTemplate()
+            store.saveCatalog(catalog,emptyList())
+            assertEquals(86,store.catalog().size)
+            val invoice=Invoice(customer=Customer(name="عميل تجريبي"),number="1",amount=BigDecimal("100"),payments=listOf(Payment(amount=BigDecimal("80"),method=PaymentMethod.CASH)))
+            val finance=CollectionSheet(number="1",agentName="مندوب",agentCode="1",date=LocalDate.now(),invoices=listOf(invoice))
+            CollectionStore(context).save(finance)
+            val before=File(context.filesDir,"collections/"+finance.id+".json").readBytes()
+            val today=LocalDate.now()
+            val blank=store.open("مندوب","1",today)
+            val edited=blank.copy(rows=blank.rows.mapIndexed{i,r->if(i==0)r.copy(quarters=2)else r})
+            val saved=store.save(edited)
+            assertNotNull(saved.revision)
+            assertEquals(2,store.open("مندوب","1",today).rows.first().quarters)
+            assertEquals(0,store.open("مندوب آخر","2",today).soldCount)
+            assertEquals(0,store.open("مندوب","1",today.minusDays(1)).soldCount)
+            assertTrue(runCatching{store.save(edited)}.isFailure)
+            val first=store.catalog().first()
+            store.saveCatalog(store.catalog().drop(1),store.catalog())
+            assertEquals(first.name,store.reports().single().rows.first().product.name)
+            assertArrayEquals(before,File(context.filesDir,"collections/"+finance.id+".json").readBytes())
+            val zip=ByteArrayOutputStream().also{BackupExport.write(context,it)}.toByteArray()
+            val restored=sandbox("restored")
+            BackupRestore.restore(restored,ByteArrayInputStream(zip))
+            val restoredStore=DailySalesStore(restored)
+            assertEquals(85,restoredStore.catalog().size)
+            assertEquals("0.5",DailySalesPolicy.decimal(restoredStore.reports().single().rows.first().quarters))
+            assertEquals(finance,CollectionStore(restored).read(finance.id))
+            val pdf=File(root,"sales.pdf")
+            pdf.outputStream().use{DailySalesPdf.write(context,saved,it)}
+            android.graphics.pdf.PdfRenderer(android.os.ParcelFileDescriptor.open(pdf,android.os.ParcelFileDescriptor.MODE_READ_ONLY)).use{assertEquals(2,it.pageCount)}
+        }finally{root.deleteRecursively()}
+    }
+    @Test fun importRequiresClassificationAndNeverGuesses(){
+        val csv="اسم الصنف,التصنيف,العلامة التجارية,تكوين العبوة\nصنف تجريبي,توابل,شركة,24\n"
+        val result=DailySalesImport.products(ByteArrayInputStream(csv.toByteArray()))
+        assertEquals(1,result.size)
+        assertEquals(DailySalesPolicy.Category.SPICES,result.single().category)
+        assertEquals("24",result.single().caseConfiguration)
+        val invalid="اسم الصنف,الوحدة\nأرز,بالتة\n"
+        assertTrue(runCatching{DailySalesImport.products(ByteArrayInputStream(invalid.toByteArray()))}.isFailure)
+    }
+}

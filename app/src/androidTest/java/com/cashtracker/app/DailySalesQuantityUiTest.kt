@@ -1,0 +1,29 @@
+package com.cashtracker.app
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+class DailySalesQuantityUiTest {
+    @get:Rule val compose=createComposeRule()
+    @Test fun inlineIntegerAndHalf(){
+        val product=DailySalesCatalog.companyTemplate().first()
+        var value=0
+        compose.setContent{
+            var q by remember{mutableIntStateOf(0)}
+            var open by remember{mutableStateOf(false)}
+            MaterialTheme{
+                SalesQuantityRow(SalesReportRow(product,q),open,{open=true},{open=false},{q=it;value=it;true})
+            }
+        }
+        compose.onNodeWithTag("sales-quantity-"+product.id).performClick()
+        compose.onNodeWithTag("sales-whole-"+product.id).performTextReplacement("2")
+        compose.onNodeWithTag("sales-fraction-"+product.id+"-2").performClick()
+        compose.onNodeWithTag("sales-quantity-"+product.id).assertTextContains("2.5")
+        compose.runOnIdle{assertEquals(10,value)}
+    }
+}

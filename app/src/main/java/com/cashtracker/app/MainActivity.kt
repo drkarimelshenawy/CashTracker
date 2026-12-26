@@ -954,6 +954,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         10->"الإشعارات" to "التحديثات والأخبار المستلمة"
         11->"الحساب الشخصي" to "حساب Google مستقل عن بيانات المندوب"
         12->"التخزين والمزامنة" to "تعمل سجلات التحصيل دون إنترنت"
+        13->"المبيعات اليومية" to "تسجيل إجمالي كميات الأصناف"
         else->null
     }
     val keyboardVisible=WindowInsets.ime.getBottom(LocalDensity.current)>0
@@ -974,7 +975,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             onOpenInbox={section=10},
             onOpenUpdate={code->section=9;updateSession.check(true,code)}
         )
-        key(section) {
+        if(section==13){
+            CashDailySalesScreen(defaultAgent,defaultCode,syncRevision,{notice=it})
+        }else key(section) {
         val contentScroll=rememberScrollState()
         val contentScope=rememberCoroutineScope()
         Column(Modifier.fillMaxSize().verticalScroll(contentScroll).wrapContentWidth(Alignment.CenterHorizontally).widthIn(max=760.dp).fillMaxWidth().padding(start=16.dp,end=16.dp,top=12.dp,bottom=if(showAddFab)84.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -989,6 +992,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             val pagerSheets=remember(savedIds,syncRevision,deletionRevision,remittanceRevision){savedIds.mapNotNull{runCatching{store.read(it)}.getOrNull()}}
             CashCurrentCollectionPager(sheet,pagerSheets,::openRemittance)
             CashHomeActions(onAdd={openCollectionEntry()},onPrint={showPrintPicker=true})
+            OutlinedButton(onClick={if(!cloudBusy)section=13},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)){
+                Icon(painterResource(R.drawable.nav_reports),null,Modifier.size(21.dp));Spacer(Modifier.width(8.dp));Text("المبيعات اليومية")
+            }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 SectionTitle("آخر الكشوف",Modifier.weight(1f))
                 TextButton(onClick={section=1}){Text("عرض الكل")}
