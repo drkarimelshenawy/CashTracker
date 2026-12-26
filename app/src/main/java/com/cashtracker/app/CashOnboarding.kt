@@ -46,12 +46,12 @@ internal object CashOnboardingPrefs {
         val p=prefs(c)
         val rep=profile(c)
         val show=CashOnboardingPolicy.shouldShow(p.getBoolean("completed",false),p.getBoolean("started",false),
-            rep.getString("name",null).orEmpty(),rep.getString("code",null).orEmpty(),AppCoreInstallation.enabled(c))
+            rep.getString("name",null).orEmpty(),rep.getString("code",null).orEmpty(),AppCoreInstallation.enabled(c),GoogleAccountSession.verifiedForAccess(c))
         // Preserve the real profile and business records. Reset only an invalid
         // completion marker and start/resume this wizard.
         if(show&&(!p.getBoolean("started",false)||p.getBoolean("completed",false))){
             p.edit().putBoolean("started",true).putBoolean("completed",false)
-                .putInt("step",CashOnboardingPolicy.NOTIFICATIONS).commit()
+                .putInt("step",if(p.getBoolean("completed",false)&&AppCoreInstallation.enabled(c))CashOnboardingPolicy.ACCOUNT else CashOnboardingPolicy.NOTIFICATIONS).commit()
         }
         return show
     }
@@ -63,7 +63,7 @@ internal object CashOnboardingPrefs {
     fun permissionRequested(c:Context)=prefs(c).getBoolean("permissionRequested",false)
     fun markPermissionRequested(c:Context){prefs(c).edit().putBoolean("permissionRequested",true).commit()}
     fun finish(c:Context,name:String,code:String):Boolean {
-        if(!CashOnboardingPolicy.canFinish(name,code,AppCoreInstallation.enabled(c)))return false
+        if(!CashOnboardingPolicy.canFinish(name,code,AppCoreInstallation.enabled(c),GoogleAccountSession.verifiedForAccess(c)))return false
         // Same representative preferences used by normal Settings. Do not edit drafts or saved sheets.
         if(!profile(c).edit().putString("name",name.trim()).putString("code",invoiceDigits(code)).commit())return false
         return prefs(c).edit().putBoolean("completed",true).commit()
@@ -76,11 +76,11 @@ internal object CashOnboardingPrefs {
     val repCodeFocus=remember{FocusRequester()}
     val nextRepCode:()->Unit={repCodeFocus.requestFocus()}
     var step by rememberSaveable{mutableIntStateOf(CashOnboardingPolicy.resumeStep(
-        CashOnboardingPrefs.step(activity),AppCoreInstallation.enabled(activity)))}
+        CashOnboardingPrefs.step(activity),AppCoreInstallation.enabled(activity),GoogleAccountSession.verifiedForAccess(activity)))}
     var message by remember{mutableStateOf("")}
     var busy by remember{mutableStateOf(false)}
     var retryRequired by remember{mutableStateOf(GoogleAccountSession.registryRetryRequired(activity))}
-    var account by remember{mutableStateOf(GoogleAccountSession.current(activity))}
+    var account by remember{mutableStateOf(GoogleAccountSession.current(activity).takeIf{GoogleAccountSession.verifiedForAccess(activity)})}
     var linked by remember{mutableStateOf(CashSyncPrefs.linked(activity))}
     var confirmDrive by remember{mutableStateOf(false)}
     var requestedDriveUid by rememberSaveable{mutableStateOf<String?>(null)}
@@ -89,9 +89,10 @@ internal object CashOnboardingPrefs {
     var repCode by rememberSaveable{mutableStateOf(CashOnboardingPrefs.representativeCode(activity).let{if(isInvoiceDigits(it))invoiceDigits(it) else ""})}
 
     fun go(next:Int){
-        step=next
-        CashOnboardingPrefs.step(activity,next)
-        message=""
+        val target=CashOnboardingPolicy.resumeStep(next,AppCoreInstallation.enabled(activity),GoogleAccountSession.verifiedForAccess(activity))
+        step=target
+        CashOnboardingPrefs.step(activity,target)
+        message=if(target!=next&&target==CashOnboardingPolicy.ACCOUNT)"سجّل الدخول بحساب Google للمتابعة." else ""
     }
     fun activateNotifications(){
         if(!AppCoreInstallation.androidPermissionGranted(activity)){
@@ -135,12 +136,13 @@ internal object CashOnboardingPrefs {
     }
     LaunchedEffect(foreground){
         if(foreground){
-            account=GoogleAccountSession.current(activity);linked=CashSyncPrefs.linked(activity);retryRequired=GoogleAccountSession.registryRetryRequired(activity)
+            account=GoogleAccountSession.current(activity).takeIf{GoogleAccountSession.verifiedForAccess(activity)};linked=CashSyncPrefs.linked(activity);retryRequired=GoogleAccountSession.registryRetryRequired(activity)
             if(AppCoreInstallation.consent(activity)&&!AppCoreInstallation.androidPermissionGranted(activity))AppCoreInstallation.refresh(activity,true)
             if(step!=CashOnboardingPolicy.NOTIFICATIONS&&!AppCoreInstallation.enabled(activity)){
                 go(CashOnboardingPolicy.NOTIFICATIONS)
                 message="فعّل الإشعارات أولًا للمتابعة."
             }
+            if(step==CashOnboardingPolicy.REPRESENTATIVE&&!GoogleAccountSession.verifiedForAccess(activity))go(CashOnboardingPolicy.ACCOUNT)
             // Recheck on actual return from Settings; never infer a grant from the button press.
             if(settingsPending&&step==CashOnboardingPolicy.NOTIFICATIONS&&AppCoreInstallation.androidPermissionGranted(activity)){
                 settingsPending=false
@@ -154,11 +156,12 @@ internal object CashOnboardingPrefs {
         scope.launch{
             try{
                 val signed=GoogleAccountSession.signIn(activity,expectedEmail)
-                account=signed.account;linked=CashSyncPrefs.linked(activity)
+                account=signed.account.takeIf{GoogleAccountSession.verifiedForAccess(activity)};linked=CashSyncPrefs.linked(activity)
+                if(account==null){message="تعذر التحقق من حساب Google. حاول مرة أخرى.";return@launch}
                 message=if(signed.complete)"تم تسجيل الدخول إلى حسابك." else "تم تسجيل الدخول، لكن لم يكتمل الاتصال. يمكنك المحاولة لاحقًا."
             }catch(e:CancellationException){throw e}
-            catch(_:androidx.credentials.exceptions.GetCredentialCancellationException){message="تم إلغاء تسجيل الدخول. يمكنك التخطي والمحاولة لاحقًا."}
-            catch(_:Exception){message="تعذر تسجيل الدخول الآن. يمكنك التخطي والعمل دون إنترنت."}
+            catch(_:androidx.credentials.exceptions.GetCredentialCancellationException){message="تم إلغاء تسجيل الدخول. تسجيل الدخول مطلوب للمتابعة."}
+            catch(_:Exception){message="تعذر تسجيل الدخول الآن. اتصل بالإنترنت وحاول مرة أخرى."}
             finally{retryRequired=GoogleAccountSession.registryRetryRequired(activity);busy=false}
         }
     }
@@ -239,12 +242,11 @@ internal object CashOnboardingPrefs {
                         }
                         CashOnboardingPolicy.ACCOUNT->{
                             CashIconTile(R.drawable.ht_person)
-                            Text("حافظ على حسابك",style=MaterialTheme.typography.headlineMedium)
+                            Text("تسجيل الدخول",style=MaterialTheme.typography.headlineMedium)
                             val signed=account
                             if(signed==null){
-                                Text("ننصح بربط حساب Google الشخصي، لتسهيل استعادة بياناتك بعد ربط Drive. ويمكنك استخدام التطبيق دون حساب.")
+                                Text("سجّل الدخول بحساب Google للمتابعة. ربط Google Drive والمزامنة اختياريان.")
                                 Button(enabled=!busy,onClick={signIn()},modifier=Modifier.fillMaxWidth()){Text("تسجيل الدخول باستخدام Google")}
-                                TextButton(enabled=!busy,onClick={go(CashOnboardingPolicy.REPRESENTATIVE)},modifier=Modifier.fillMaxWidth()){Text("تخطي الآن")}
                             }else{
                                 DetailLine("الحساب",signed.email)
                                 if(CashAccountSignInPolicy.showRetry(true,retryRequired,busy))
@@ -270,6 +272,8 @@ internal object CashOnboardingPrefs {
                             Button(enabled=representative.isNotBlank()&&isInvoiceDigits(repCode),modifier=Modifier.fillMaxWidth(),onClick={
                                 if(!AppCoreInstallation.enabled(activity)){
                                     go(CashOnboardingPolicy.NOTIFICATIONS);message="فعّل الإشعارات أولًا للمتابعة."
+                                }else if(!GoogleAccountSession.verifiedForAccess(activity)){
+                                    go(CashOnboardingPolicy.ACCOUNT);message="سجّل الدخول بحساب Google للمتابعة."
                                 }else if(CashOnboardingPrefs.finish(activity,representative,repCode))onComplete()
                                 else message="تعذر حفظ بيانات المندوب. حاول مرة أخرى."
                             }){Text("ابدأ استخدام CashTracker")}
@@ -281,7 +285,7 @@ internal object CashOnboardingPrefs {
             }
         }
     }
-    if(confirmDrive)AlertDialog(onDismissRequest={confirmDrive=false},
+    if(confirmDrive&&account!=null)AlertDialog(onDismissRequest={confirmDrive=false},
         title={Text("ربط Google Drive والمزامنة؟")},
         text={Text("قد تُرفع بيانات التحصيل والعملاء والمرفقات المحفوظة إلى حساب "+account?.email+". كلمة سر المزامنة اختيارية، ولن تُستبدل البيانات المتعارضة تلقائيًا.")},
         confirmButton={TextButton(onClick={confirmDrive=false;requestDrive()}){Text("موافق، ربط ومزامنة")}},

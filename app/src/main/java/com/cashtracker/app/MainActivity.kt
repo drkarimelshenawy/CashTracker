@@ -90,6 +90,10 @@ class MainActivity : ComponentActivity() {
                     Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
                         val scope=rememberCoroutineScope()
                         val updateSession=remember { CashUpdateSession(this@MainActivity,scope) }
+                        LaunchedEffect(resumeTick){
+                            if(!onboarding && !GoogleAccountSession.verifiedForAccess(this@MainActivity))
+                                onboarding=CashOnboardingPrefs.enterIfNeeded(this@MainActivity)
+                        }
                         LaunchedEffect(resumeTick,onboarding){
                             // First-run setup owns the UI; do not interrupt it with a release dialog.
                             if(!onboarding){
@@ -99,13 +103,17 @@ class MainActivity : ComponentActivity() {
                                 if(incoming?.action!=UpdateNoticeCenter.OPEN)updateSession.check(false)
                             }
                         }
+                        val verifiedAccount=remember(resumeTick,onboarding){GoogleAccountSession.verifiedForAccess(this@MainActivity)}
                         if (showSplash) {
                             CashLaunchSplash()
                             BackHandler { showSplash = false }
-                        } else if(onboarding){
-                            CashWelcome(this@MainActivity,isForeground){onboarding=false}
+                        } else if(onboarding || !verifiedAccount){
+                            CashWelcome(this@MainActivity,isForeground){if(GoogleAccountSession.verifiedForAccess(this@MainActivity))onboarding=false}
                         } else {
-                            CollectionEditor(updateSession,incoming,{consumeNotice()},isForeground) { dark = !dark; prefs.edit().putBoolean("dark",dark).apply() }
+                            CollectionEditor(updateSession,incoming,{consumeNotice()},isForeground,{
+                                if(!GoogleAccountSession.verifiedForAccess(this@MainActivity))
+                                    onboarding=CashOnboardingPrefs.enterIfNeeded(this@MainActivity)
+                            }) { dark = !dark; prefs.edit().putBoolean("dark",dark).apply() }
                             CashUpdateDialog(true,updateSession)
                         }
                     }
@@ -136,7 +144,7 @@ private fun CashLaunchSplash() {
 }
 
 @Composable
-private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.content.Intent?,consumeNotice:()->Unit,foreground:Boolean,toggleAppearance:()->Unit) {
+private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.content.Intent?,consumeNotice:()->Unit,foreground:Boolean,onAccountChanged:()->Unit,toggleAppearance:()->Unit) {
     val context = LocalContext.current
     val finishInput=cashFinishInput()
     val store = remember(context) { CollectionStore(context) }
@@ -1162,7 +1170,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 SettingsRow("حول التطبيق",R.drawable.ht_info){section=6}
             }
         }
-        if(section == 11){CashAccountPanel(activity,{accountRevision++},{section=12})}
+        if(section == 11){CashAccountPanel(activity,{accountRevision++;onAccountChanged()},{section=12})}
         if(section == 12){CashStoragePanel(activity,{section=11})}
         if(section == 9){CashUpdatesScreen(updateSession)}
         if(section == 10){CashInboxScreen(updateSession)}

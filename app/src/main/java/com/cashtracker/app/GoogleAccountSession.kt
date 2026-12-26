@@ -39,6 +39,9 @@ internal object GoogleAccountSession {
         }
         return Account(email.lowercase(java.util.Locale.ROOT),p.getString("name","").orEmpty(),email,p.getString("photo",null))
     }
+    /** Business UI requires a verified, nonanonymous Google Firebase identity, never local preferences alone. */
+    fun verifiedForAccess(c:Context):Boolean = AppCoreInstallation.configured() && current(c)!=null
+
     fun registryRetryRequired(c:Context):Boolean =
         AppCoreInstallation.configured() && current(c)!=null && prefs(c).getBoolean("registry_retry_required",false)
 

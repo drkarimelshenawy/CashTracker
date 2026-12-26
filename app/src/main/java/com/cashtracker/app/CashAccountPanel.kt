@@ -42,7 +42,7 @@ import kotlinx.coroutines.delay
     FormGroup("حساب Google"){
         val a=account
         if(a==null){
-            Text("يمكنك استخدام التطبيق بدون حساب؛ تحتاج الحساب للمزامنة والنسخ السحابي فقط.")
+            Text("تسجيل الدخول بحساب Google مطلوب. المزامنة والنسخ السحابي اختياريان.")
             Button(enabled=!busy,onClick={login()},modifier=Modifier.fillMaxWidth()){Text("تسجيل الدخول باستخدام Google")}
         }else{
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
@@ -52,7 +52,7 @@ import kotlinx.coroutines.delay
             if(CashAccountSignInPolicy.showRetry(true,retryRequired,busy))
                 OutlinedButton(onClick={login(a.email)},modifier=Modifier.fillMaxWidth()){Text("تأكيد الحساب")}
             OutlinedButton(enabled=!busy,onClick=onStorage,modifier=Modifier.fillMaxWidth()){Text("إدارة التخزين والمزامنة")}
-            OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch{try{withContext(Dispatchers.IO){GoogleAccountSession.signOut(activity)};account=null;retryRequired=false;onChanged();message="تم تسجيل الخروج؛ البيانات المحلية محفوظة"}catch(_:Exception){account=GoogleAccountSession.current(activity);onChanged();message="تعذر إكمال تسجيل الخروج"}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text("تسجيل الخروج / تبديل الحساب")}
+            OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch{try{withContext(Dispatchers.IO){GoogleAccountSession.signOut(activity)};account=null;retryRequired=false;onChanged();message="تم تسجيل الخروج؛ البيانات المحلية محفوظة"}catch(_:Exception){account=GoogleAccountSession.current(activity);onChanged();message="تعذر إكمال تسجيل الخروج"}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text("تسجيل الخروج")}
         }
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
