@@ -15,6 +15,14 @@ public class DailySalesPolicyTest {
             for(int fraction=0;fraction<4;fraction++)
                 assertEquals(product.allowsFractions()||fraction==0,DailySalesPolicy.valid(product.category,8+fraction));
     }
+    @Test public void immutableNumbersAndArabicLookup(){
+        var products=DailySalesCatalog.companyTemplate();
+        for(int i=0;i<products.size();i++)assertEquals(Integer.valueOf(i+1),DailySalesPolicy.companyNumber(products.get(i).id));
+        assertEquals(Integer.valueOf(73),DailySalesPolicy.parseProductNumber("٧٣"));
+        assertEquals(Integer.valueOf(73),DailySalesPolicy.parseProductNumber("۰۷۳"));
+        assertEquals(Integer.valueOf(73),DailySalesPolicy.parseProductNumber("073"));
+        for(String bad:Arrays.asList("5.0","-1","0","صنف 1","2147483648",""))assertNull(bad,DailySalesPolicy.parseProductNumber(bad));
+    }
     @Test public void exactQuartersAndDigitOnlyInput() {
         var product=DailySalesCatalog.companyTemplate().get(0);
         assertEquals(2,DailySalesPolicy.quantity(product.category,0,2));
