@@ -59,9 +59,8 @@ class MainActivity : ComponentActivity() {
     fun consumeNotice(){incoming=null}
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        CashSyncArchive.recover(this)
-        runCatching{PermanentDeletion.recover(this)}.onFailure{android.widget.Toast.makeText(this,"تعذر استكمال تنظيف نسخ الحذف؛ تحقق من مساحة التخزين",android.widget.Toast.LENGTH_LONG).show()}
-        val needsWelcome=CashOnboardingPrefs.enterIfNeeded(this)
+        val setup=runCatching{CashVault.prepareLegacy(this);CashOnboardingPrefs.enterIfNeeded(this)}
+        val needsWelcome=setup.getOrDefault(true)
         runCatching{CashSyncPrefs.schedule(this)}
         incoming=intent
         val animateLaunch = savedInstanceState == null &&
@@ -69,6 +68,8 @@ class MainActivity : ComponentActivity() {
             android.animation.ValueAnimator.areAnimatorsEnabled()
         setContent {
             var onboarding by remember { mutableStateOf(needsWelcome) }
+            var vaultFailed by remember { mutableStateOf(setup.isFailure) }
+            var identityRevision by remember { mutableIntStateOf(0) }
             var showSplash by remember { mutableStateOf(animateLaunch) }
             LaunchedEffect(incoming?.action) {
                 if (incoming?.action != android.content.Intent.ACTION_MAIN) showSplash = false
@@ -90,31 +91,48 @@ class MainActivity : ComponentActivity() {
                     Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
                         val scope=rememberCoroutineScope()
                         val updateSession=remember { CashUpdateSession(this@MainActivity,scope) }
-                        LaunchedEffect(resumeTick){
-                            if(!onboarding && !GoogleAccountSession.verifiedForAccess(this@MainActivity))
-                                onboarding=CashOnboardingPrefs.enterIfNeeded(this@MainActivity)
+                        val accountKey=remember(resumeTick,identityRevision,onboarding){CashVault.currentKey(this@MainActivity)}
+                        LaunchedEffect(resumeTick,identityRevision){
+                            if(!onboarding){runCatching{CashOnboardingPrefs.enterIfNeeded(this@MainActivity)}.onSuccess{onboarding=it}.onFailure{vaultFailed=true}}
                         }
                         LaunchedEffect(resumeTick,onboarding){
                             // First-run setup owns the UI; do not interrupt it with a release dialog.
-                            if(!onboarding){
+                            if(!onboarding&&accountKey!=null&&!vaultFailed){
                                 CashUpdatePreferences.schedule(this@MainActivity)
                                 AppCoreInstallation.refresh(this@MainActivity)
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){UpdateNoticeCenter.reconcileLive(applicationContext)}
                                 if(incoming?.action!=UpdateNoticeCenter.OPEN)updateSession.check(false)
                             }
                         }
-                        val verifiedAccount=remember(resumeTick,onboarding){GoogleAccountSession.verifiedForAccess(this@MainActivity)}
+                        val workspace=remember(accountKey,onboarding){
+                            if(accountKey==null||onboarding||vaultFailed)null else runCatching{
+                                CashVault.open(this@MainActivity).also{CashSyncArchive.recover(it);PermanentDeletion.recover(it)}
+                            }.getOrNull()
+                        }
                         if (showSplash) {
                             CashLaunchSplash()
                             BackHandler { showSplash = false }
-                        } else if(onboarding || !verifiedAccount){
-                            CashWelcome(this@MainActivity,isForeground){if(GoogleAccountSession.verifiedForAccess(this@MainActivity))onboarding=false}
+                        } else if(vaultFailed||(!onboarding&&accountKey!=null&&workspace==null)){
+                            Box(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),contentAlignment=Alignment.Center){
+                                Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+                                    Text("تعذر فتح مساحة بيانات الحساب",style=MaterialTheme.typography.titleLarge)
+                                    Text("بياناتك محفوظة. أعد المحاولة دون حذف التطبيق أو مسح البيانات.")
+                                    Button(onClick={recreate()},modifier=Modifier.fillMaxWidth()){Text("إعادة المحاولة")}
+                                }
+                            }
+                        } else if(onboarding || accountKey==null){
+                            CashWelcome(this@MainActivity,isForeground){if(GoogleAccountSession.verifiedForAccess(this@MainActivity)){identityRevision++;onboarding=false}}
                         } else {
-                            CollectionEditor(updateSession,incoming,{consumeNotice()},isForeground,{
-                                if(!GoogleAccountSession.verifiedForAccess(this@MainActivity))
-                                    onboarding=CashOnboardingPrefs.enterIfNeeded(this@MainActivity)
-                            }) { dark = !dark; prefs.edit().putBoolean("dark",dark).apply() }
-                            CashUpdateDialog(true,updateSession)
+                            val activeWorkspace=requireNotNull(workspace)
+                            key(activeWorkspace.ownerKey){
+                                CompositionLocalProvider(LocalCashVault provides activeWorkspace){
+                                    CollectionEditor(updateSession,incoming,{consumeNotice()},isForeground,{
+                                        identityRevision++
+                                        runCatching{CashOnboardingPrefs.enterIfNeeded(this@MainActivity)}.onSuccess{onboarding=it}.onFailure{vaultFailed=true}
+                                    }) { dark = !dark; prefs.edit().putBoolean("dark",dark).apply() }
+                                    CashUpdateDialog(true,updateSession)
+                                }
+                            }
                         }
                     }
                 }
@@ -145,7 +163,8 @@ private fun CashLaunchSplash() {
 
 @Composable
 private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.content.Intent?,consumeNotice:()->Unit,foreground:Boolean,onAccountChanged:()->Unit,toggleAppearance:()->Unit) {
-    val context = LocalContext.current
+    val context = LocalCashVault.current
+    val activity = LocalContext.current as ComponentActivity
     val finishInput=cashFinishInput()
     val store = remember(context) { CollectionStore(context) }
     val customerStore = remember(context) { CustomerStore(context) }
@@ -380,7 +399,6 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     var pendingRestoreCloud by remember { mutableStateOf(false) }
     var restorePassword by remember { mutableStateOf("") }
     var restorePasswordError by remember { mutableStateOf("") }
-    val activity = context as ComponentActivity
     val agentSignatureStore=remember(context){AgentSignatureStore(context)}
     var signatureRevision by remember{mutableIntStateOf(0)}
     var signatureBusy by remember{mutableStateOf(false)}
@@ -413,7 +431,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 val zip = File.createTempFile("restore-", ".zip", context.cacheDir)
                 try {
                     zip.outputStream().use { BackupEnvelope.decode(file,it,password) }
-                    zip.inputStream().use { BackupRestore.restore(context,it) }
+                    zip.inputStream().use { BackupRestore.restore(context,it,trustedLegacy=fromCloud) }
                 } finally { zip.delete() }
             }
             activity.runOnUiThread {
@@ -493,7 +511,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         Thread {
             val result = runCatching {
                 val a=GoogleAccountSession.current(context)?:error("Account required")
-                val drive = DriveBackupStore(token)
+                val drive = DriveBackupStore(token,checkActive={CashVault.checkActive(context);check(GoogleAccountSession.current(context)?.uid==a.uid)})
                 drive.verifyAccount(a.email)
                 if (restore) {
                     val downloaded = File.createTempFile("cloud-restore-", ".backup", context.cacheDir)
@@ -552,6 +570,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                         val temp = File.createTempFile("backup-", ".zip",context.cacheDir)
                         try {
                             temp.outputStream().use { BackupExport.write(context,it) }
+                            CashVault.checkActive(context)
                             requireNotNull(context.contentResolver.openOutputStream(uri,"wt")).use { out ->
                                 BackupEnvelope.encode(temp,out,encrypt,password)
                             }
@@ -626,7 +645,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }
         Thread{
             val result=runCatching{
-                val drive=DriveBackupStore(token)
+                val drive=DriveBackupStore(token,checkActive={CashVault.checkActive(context);check(GoogleAccountSession.current(context)?.uid==request.account.uid)})
                 drive.verifyAccount(request.account.email)
                 require(GoogleAccountSession.current(context)?.uid==request.account.uid)
                 val temporary=File.createTempFile("cash-pdf-", ".pdf",context.cacheDir)
@@ -1454,7 +1473,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                     var confirmRestore by remember(file){mutableStateOf(false)}
                     DetailLine("نسخة محلية",java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.lastModified())))
                     TextButton(enabled=!localBackupBusy&&!cloudBusy,onClick={confirmRestore=true}){Text("استعادة (دون استبدال بيانات متعارضة)")}
-                    if(confirmRestore)AlertDialog(onDismissRequest={confirmRestore=false},title={Text("استعادة النسخة المحلية؟")},text={Text("لن تُستبدل بيانات مختلفة تلقائيًا.")},confirmButton={TextButton(onClick={confirmRestore=false;localBackupBusy=true;localScope.launch{try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){file.inputStream().use{BackupRestore.restore(context,it)}};activity.recreate()}catch(_:Exception){notice="تعذرت الاستعادة بسبب اختلاف البيانات"}finally{localBackupBusy=false}}}){Text("استعادة")}},dismissButton={TextButton(onClick={confirmRestore=false}){Text("إلغاء")}})
+                    if(confirmRestore)AlertDialog(onDismissRequest={confirmRestore=false},title={Text("استعادة النسخة المحلية؟")},text={Text("لن تُستبدل بيانات مختلفة تلقائيًا.")},confirmButton={TextButton(onClick={confirmRestore=false;localBackupBusy=true;localScope.launch{try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){file.inputStream().use{BackupRestore.restore(context,it,trustedLegacy=true)}};activity.recreate()}catch(_:Exception){notice="تعذرت الاستعادة بسبب اختلاف البيانات"}finally{localBackupBusy=false}}}){Text("استعادة")}},dismissButton={TextButton(onClick={confirmRestore=false}){Text("إلغاء")}})
                 }
             }
             FormGroup("Google Drive"){

@@ -12,6 +12,7 @@ class ReceiptStore(private val context: Context, private val invoicePhotos:Boole
     }
     fun list(paymentId: String): List<File> = synchronized(CashDataLock.lock) { if(paymentId in PermanentDeletion.read(context.filesDir).let{if(staged)it.sheets else if(invoicePhotos)it.invoices else it.payments}) emptyList() else directory(paymentId).listFiles().orEmpty().filter { it.isFile && !it.name.endsWith(".tmp") }.sortedBy { it.name } }
     @Synchronized fun add(paymentId: String, uri: Uri): File = synchronized(CashDataLock.lock) {
+        CashVault.checkActive(context)
         val deleted=PermanentDeletion.read(context.filesDir)
         require(paymentId !in (if(staged)deleted.sheets else if(invoicePhotos)deleted.invoices else deleted.payments))
         val type = context.contentResolver.getType(uri)
@@ -45,12 +46,14 @@ class ReceiptStore(private val context: Context, private val invoicePhotos:Boole
         } finally { tmp.delete() }
     }
     @Synchronized fun remove(ownerId:String,file:File)=synchronized(CashDataLock.lock){
+        CashVault.checkActive(context)
         val dir=directory(ownerId).canonicalFile
         require(file.canonicalFile.parentFile==dir && file in list(ownerId))
         check(file.delete());if(!staged)runCatching{CashSyncPrefs.queue(context)}
     }
     /** Move only this draft's verified images to the new invoice ID; never save a collection early. */
     @Synchronized fun promote(ownerId:String,invoiceId:String):Boolean=synchronized(CashDataLock.lock){
+        CashVault.checkActive(context)
         require(staged&&invoicePhotos&&invoiceId.matches(Regex("[a-zA-Z0-9-]{1,80}")))
         val source=directory(ownerId)
         if(list(ownerId).isEmpty())return@synchronized false
@@ -61,6 +64,7 @@ class ReceiptStore(private val context: Context, private val invoicePhotos:Boole
         true
     }
     @Synchronized fun undoPromote(ownerId:String,invoiceId:String)=synchronized(CashDataLock.lock){
+        CashVault.checkActive(context)
         require(staged&&invoicePhotos&&invoiceId.matches(Regex("[a-zA-Z0-9-]{1,80}")))
         val source=File(context.filesDir,"invoice-photos/$invoiceId")
         if(source.exists()){

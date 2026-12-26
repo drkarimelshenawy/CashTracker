@@ -27,11 +27,13 @@ internal class DailySalesStore(private val context:Context) {
     private val root=context.filesDir
 
     fun catalog():List<Product> = synchronized(CashDataLock.lock){
+        CashVault.checkActive(context)
         val f=File(root,CATALOG)
         if(!exists(f))emptyList() else decodeCatalog(read(f))
     }
 
     fun saveCatalog(products:List<Product>,expected:List<Product>) = synchronized(CashDataLock.lock){
+        CashVault.checkActive(context)
         val latest=catalog()
         if(encodeCatalog(latest).toString()!=encodeCatalog(expected).toString())throw CashStorageConflict()
         val json=encodeCatalog(products)
@@ -41,6 +43,7 @@ internal class DailySalesStore(private val context:Context) {
     }
 
     fun reports():List<DailySalesReport> = synchronized(CashDataLock.lock){
+        CashVault.checkActive(context)
         val dir=File(root,"sales/reports")
         dir.listFiles().orEmpty().map{it.name.removeSuffix(".bak")}.filter{it.matches(FILE_NAME)}.distinct().map{n->
             val f=File(dir,n)
@@ -49,6 +52,7 @@ internal class DailySalesStore(private val context:Context) {
     }
 
     fun open(agentName:String,agentCode:String,date:LocalDate):DailySalesReport = synchronized(CashDataLock.lock){
+        CashVault.checkActive(context)
         require(agentName.isNotBlank()&&agentCode.isNotBlank())
         val f=reportFile(agentCode,date)
         val current=if(exists(f))decodeReport(read(f))else null
@@ -64,6 +68,7 @@ internal class DailySalesStore(private val context:Context) {
     }
 
     fun save(report:DailySalesReport):DailySalesReport = synchronized(CashDataLock.lock){
+        CashVault.checkActive(context)
         val f=reportFile(report.agentCode,report.date)
         val current=if(exists(f))decodeReport(read(f))else null
         if(current?.revision!=report.revision)throw CashStorageConflict()

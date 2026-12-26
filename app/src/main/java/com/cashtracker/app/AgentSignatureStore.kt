@@ -21,12 +21,14 @@ internal class AgentSignatureStore(private val context:Context){
     private data class Saved(val name:String,val code:String,val png:ByteArray)
 
     fun matching(name:String,code:String):ByteArray?=synchronized(lock){
+        CashVault.checkActive(context)
         if(name.isBlank()||code.isBlank())return@synchronized null
         val saved=read()?:return@synchronized null
         if(saved.name==name.trim()&&saved.code==code.trim())saved.png else null
     }
 
     fun save(name:String,code:String,uri:Uri){
+        CashVault.checkActive(context)
         require(name.trim().isNotBlank()&&name.length<=120&&code.trim().isNotBlank()&&code.length<=80)
         val bytes=context.contentResolver.openInputStream(uri)?.use{bounded(it,12*1024*1024)}?:error("Missing image")
         val png=sanitize(bytes)
@@ -42,6 +44,7 @@ internal class AgentSignatureStore(private val context:Context){
     }
 
     fun clear(name:String,code:String):Unit=synchronized(lock){
+        CashVault.checkActive(context)
         val saved=read()?:return@synchronized
         if(saved.name==name.trim()&&saved.code==code.trim())file.delete()
     }

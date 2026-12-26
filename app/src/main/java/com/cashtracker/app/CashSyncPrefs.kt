@@ -12,11 +12,11 @@ import javax.crypto.spec.GCMParameterSpec
 import java.security.KeyStore
 
 internal object CashSyncPrefs {
-    private fun p(c:Context)=c.getSharedPreferences("ct_smart_storage_v1",Context.MODE_PRIVATE)
+    private fun p(c:Context)=CashVault.preferences(c,"ct_smart_storage_v1")
     fun uid(c:Context)=p(c).getString("uid","").orEmpty()
-    fun linked(c:Context)=uid(c).isNotBlank()&&GoogleAccountSession.current(c)?.uid==uid(c)
+    fun linked(c:Context)=CashVault.valid(c)&&GoogleAccountSession.verifiedForAccess(c)&&uid(c).isNotBlank()&&GoogleAccountSession.current(c)?.uid==uid(c)
     fun automatic(c:Context)=linked(c)&&p(c).getBoolean("auto",false)
-    fun localAuto(c:Context)=p(c).getBoolean("localAuto",false)
+    fun localAuto(c:Context)=CashVault.valid(c)&&GoogleAccountSession.verifiedForAccess(c)&&p(c).getBoolean("localAuto",false)
     fun pdfEnabled(c:Context)=linked(c)&&p(c).getBoolean("pdfAuto",false)
     fun pdfReceipts(c:Context)=pdfEnabled(c)&&p(c).getBoolean("pdfReceipts",false)
     fun pdfEnabled(c:Context,on:Boolean){
@@ -64,13 +64,32 @@ internal object CashSyncPrefs {
     }
     fun synced(c:Context,uid:String,rev:String,hash:String){check(p(c).edit().putString("rev:"+uid,rev).putString("hash:"+uid,hash).putString("state:"+uid,"synced").putLong("time:"+uid,System.currentTimeMillis()).commit())}
     fun device(c:Context):String=synchronized(this){p(c).getString("device",null)?:java.util.UUID.randomUUID().toString().also{check(p(c).edit().putString("device",it).commit())}}
+    private fun workKey(kind:String,key:String)=kind+"_"+key
+    internal const val WORK_OWNER="vault_owner"
+    private fun workData(scope:CashVaultContext)=workDataOf(WORK_OWNER to scope.ownerKey)
+    fun pauseForAccountSwitch(c:Context){
+        val wm=WorkManager.getInstance(c)
+        listOf("ct_smart_sync","ct_smart_pending","ct_local_daily").forEach{wm.cancelUniqueWork(it)}
+        val key=CashVault.openOrNull(c)?.ownerKey?:return
+        listOf("ct_smart_sync","ct_smart_pending","ct_local_daily").forEach{wm.cancelUniqueWork(workKey(it,key))}
+    }
     fun schedule(c:Context){
         val wm=WorkManager.getInstance(c)
-        if(automatic(c))wm.enqueueUniquePeriodicWork("ct_smart_sync",ExistingPeriodicWorkPolicy.KEEP,PeriodicWorkRequestBuilder<CashSyncWorker>(15,TimeUnit.MINUTES).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
-        else {wm.cancelUniqueWork("ct_smart_sync");wm.cancelUniqueWork("ct_smart_pending")}
-        if(localAuto(c))wm.enqueueUniquePeriodicWork("ct_local_daily",ExistingPeriodicWorkPolicy.KEEP,PeriodicWorkRequestBuilder<CashLocalBackupWorker>(24,TimeUnit.HOURS).build()) else wm.cancelUniqueWork("ct_local_daily")
+        // Retire unscoped jobs from previous versions. Never let a job queued
+        // by account A automatically operate on account B after a switch.
+        listOf("ct_smart_sync","ct_smart_pending","ct_local_daily").forEach{wm.cancelUniqueWork(it)}
+        val scope=CashVault.openOrNull(c)?:return
+        val sync=workKey("ct_smart_sync",scope.ownerKey)
+        val pending=workKey("ct_smart_pending",scope.ownerKey)
+        val daily=workKey("ct_local_daily",scope.ownerKey)
+        if(automatic(scope))wm.enqueueUniquePeriodicWork(sync,ExistingPeriodicWorkPolicy.KEEP,PeriodicWorkRequestBuilder<CashSyncWorker>(15,TimeUnit.MINUTES).setInputData(workData(scope)).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
+        else {wm.cancelUniqueWork(sync);wm.cancelUniqueWork(pending)}
+        if(localAuto(scope))wm.enqueueUniquePeriodicWork(daily,ExistingPeriodicWorkPolicy.KEEP,PeriodicWorkRequestBuilder<CashLocalBackupWorker>(24,TimeUnit.HOURS).setInputData(workData(scope)).build()) else wm.cancelUniqueWork(daily)
     }
-    fun queue(c:Context){if(automatic(c))WorkManager.getInstance(c).enqueueUniqueWork("ct_smart_pending",ExistingWorkPolicy.KEEP,OneTimeWorkRequestBuilder<CashSyncWorker>().setInitialDelay(30,TimeUnit.SECONDS).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())}
+    fun queue(c:Context){
+        val scope=CashVault.openOrNull(c)?:return
+        if(automatic(scope))WorkManager.getInstance(c).enqueueUniqueWork(workKey("ct_smart_pending",scope.ownerKey),ExistingWorkPolicy.KEEP,OneTimeWorkRequestBuilder<CashSyncWorker>().setInputData(workData(scope)).setInitialDelay(30,TimeUnit.SECONDS).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
+    }
     private fun key():SecretKey {
         val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
         (ks.getKey("ct_sync_key",null) as? SecretKey)?.let{return it}

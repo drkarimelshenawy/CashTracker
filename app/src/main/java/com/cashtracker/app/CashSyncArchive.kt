@@ -34,23 +34,25 @@ internal object CashSyncArchive {
         DailySalesStore.recoverFiles(c.filesDir)
         val fs=files(c.filesDir);RemittanceReceiptValidation.validate(c.filesDir,fs.filterKeys{it.startsWith("collections/")}.values.map{CollectionStore.decode(JSONObject(it.readText()))});require(fs.size<=10000&&fs.values.sumOf{it.length()}<=512L*1024*1024)
         fs.filterKeys{DailySalesStore.isPath(it)}.forEach{(n,f)->DailySalesStore.validateFile(n,f)}
-        val before=hash(c.filesDir);write(c.filesDir,dest);check(before==hash(c.filesDir));before
+        val before=hash(c.filesDir);write(c.filesDir,dest,CashVault.ownerKey(c));check(before==hash(c.filesDir));before
     }
-    fun write(root:File,zip:File){
+    fun write(root:File,zip:File,owner:String?=null){
         ZipOutputStream(zip.outputStream()).use{o->
             o.putNextEntry(ZipEntry("cashtracker-version.txt"));o.write("CashTracker backup schema 1".toByteArray());o.closeEntry()
+            if(owner!=null){o.putNextEntry(ZipEntry(CashVault.OWNER_ENTRY));o.write(owner.toByteArray(Charsets.UTF_8));o.closeEntry()}
             files(root).forEach{(n,f)->require(f.length()<=32L*1024*1024);o.putNextEntry(ZipEntry(n));f.inputStream().use{it.copyTo(o)};o.closeEntry()}
         }
     }
-    fun unpack(zip:File,stage:File){
+    fun unpack(zip:File,stage:File,context:Context?=null){
         val seen=mutableSetOf<String>();var sum=0L
         ZipInputStream(zip.inputStream()).use{i->while(true){
             val entry=i.nextEntry?:break;val n=entry.name
-            require(!entry.isDirectory&&seen.add(n)&&seen.size<=10001&&(n=="cashtracker-version.txt"||valid(n)))
+            require(!entry.isDirectory&&seen.add(n)&&seen.size<=10002&&(n=="cashtracker-version.txt"||n==CashVault.OWNER_ENTRY||valid(n)))
             val f=File(stage,n);require(f.canonicalPath.startsWith(stage.canonicalPath+File.separator));f.parentFile?.mkdirs()
             f.outputStream().use{o->val b=ByteArray(32768);var size=0L;while(true){val r=i.read(b);if(r<0)break;size+=r;sum+=r;require(size<=32L*1024*1024&&sum<=512L*1024*1024);o.write(b,0,r)}};i.closeEntry()
         }}
         require(File(stage,"cashtracker-version.txt").readText()=="CashTracker backup schema 1")
+        if(context!=null)CashVault.verifyArchiveOwner(context,File(stage,CashVault.OWNER_ENTRY).takeIf{it.isFile}?.let{require(it.length()==64L);it.readText()},trustedLegacy=true)
         val sheets=mutableListOf<com.cashtracker.app.domain.CollectionSheet>()
         files(stage).forEach{(n,f)->when{
             DailySalesStore.isPath(n)->DailySalesStore.validateFile(n,f)

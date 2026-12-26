@@ -39,7 +39,7 @@ import com.cashtracker.app.DailySalesPolicy.Product
 
 @Composable
 internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision:Long,notify:(String)->Unit) {
-    val context=LocalContext.current
+    val context=LocalCashVault.current
     val store=remember(context){DailySalesStore(context)}
     val focus=LocalFocusManager.current
     var tab by remember{mutableIntStateOf(0)}
@@ -320,7 +320,7 @@ private fun SalesProductDialog(existing:Product?,onDismiss:()->Unit,onSave:(Prod
 /** Sales is an independent Home entry. Reading the status never creates or writes a sheet. */
 @Composable
 internal fun CashDailySalesHomeCard(agentName:String,agentCode:String,syncRevision:Long,enabled:Boolean,onOpen:()->Unit){
-    val context=LocalContext.current
+    val context=LocalCashVault.current
     val today=LocalDate.now()
     val state=remember(context,agentName,agentCode,syncRevision,today){runCatching{
         val store=DailySalesStore(context)

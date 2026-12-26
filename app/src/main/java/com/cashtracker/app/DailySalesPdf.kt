@@ -38,6 +38,7 @@ internal object DailySalesPdf {
         return pages
     }
     fun write(context:Context,report:DailySalesReport,output:OutputStream){
+        CashVault.checkActive(context)
         val regular=context.resources.getFont(R.font.noto_sans_arabic_regular)
         val bold=context.resources.getFont(R.font.noto_sans_arabic_bold)
         val document=PdfDocument()
@@ -128,6 +129,7 @@ internal object DailySalesPdf {
                 }
                 override fun onWrite(pages:Array<out PageRange>,destination:ParcelFileDescriptor,cancellationSignal:CancellationSignal,callback:WriteResultCallback){
                     try{
+                        CashVault.checkActive(context)
                         if(cancellationSignal.isCanceled){callback.onWriteCancelled();return}
                         if(!(0 until count).all{i->pages.any{i in it.start..it.end}}){callback.onWriteFailed("اختر جميع الصفحات");return}
                         ParcelFileDescriptor.AutoCloseOutputStream(destination).use{out->f.inputStream().use{it.copyTo(out)}}

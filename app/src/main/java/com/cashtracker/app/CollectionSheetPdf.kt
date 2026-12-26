@@ -15,6 +15,7 @@ object CollectionSheetPdf {
 
     /** Both export and Android print must use the actual bundled company logo and print fonts. */
     fun write(context: android.content.Context, sheet: CollectionSheet, output: OutputStream, receipts: List<Pair<String, File>> = emptyList(), remittanceReceipts:List<Pair<String,File>> = emptyList(), options:CollectionOutputOptions = CollectionOutputOptions()) {
+        CashVault.checkActive(context)
         val logo = requireNotNull(BitmapFactory.decodeResource(context.resources, R.drawable.mediterraneo_logo)) { "Company logo missing" }
         var signature:Bitmap?=null
         try {

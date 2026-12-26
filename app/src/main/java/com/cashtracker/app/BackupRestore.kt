@@ -8,7 +8,7 @@ import org.json.JSONObject
 import org.json.JSONArray
 
 object BackupRestore {
-    fun restore(context: Context, input: InputStream): Int = synchronized(CashDataLock.lock) {
+    fun restore(context: Context, input: InputStream,trustedLegacy:Boolean=false): Int = synchronized(CashDataLock.lock) {
         val stage = File.createTempFile("restore-", ".stage", context.cacheDir)
         check(stage.delete() && stage.mkdir())
         val installed = mutableListOf<File>()
@@ -23,7 +23,7 @@ object BackupRestore {
                     val entry = zip.nextEntry ?: break
                     val name = entry.name
                     require(!entry.isDirectory && seen.add(name) && seen.size <= 10000)
-                    require(name in setOf("cashtracker-version.txt","customers.json","active-draft.json",PermanentDeletion.FILE) ||
+                    require(name in setOf("cashtracker-version.txt",CashVault.OWNER_ENTRY,"customers.json","active-draft.json",PermanentDeletion.FILE) ||
                         DailySalesStore.isPath(name) ||
                         name.matches(Regex("collections/[A-Za-z0-9-]{1,80}\\.json")) ||
                         name.matches(Regex("receipts/[A-Za-z0-9-]{1,80}/[A-Za-z0-9_.-]{1,180}")) ||
@@ -46,7 +46,8 @@ object BackupRestore {
                 }
             }
             require(File(stage,"cashtracker-version.txt").readText() == "CashTracker backup schema 1")
-            val originalFiles = stage.walkTopDown().filter { it.isFile && it.name != "cashtracker-version.txt" }.toList()
+            CashVault.verifyArchiveOwner(context,File(stage,CashVault.OWNER_ENTRY).takeIf{it.isFile}?.let{require(it.length()==64L);it.readText()},trustedLegacy)
+            val originalFiles = stage.walkTopDown().filter { it.isFile && it.name !in setOf("cashtracker-version.txt",CashVault.OWNER_ENTRY) }.toList()
             originalFiles.forEach { file ->
                 val name = file.relativeTo(stage).invariantSeparatorsPath
                 when {
@@ -82,7 +83,7 @@ object BackupRestore {
             val merged=localDeleted+PermanentDeletion.read(stage)
             PermanentDeletion.scrub(stage,merged)
             DailySalesStore.recoverFiles(context.filesDir)
-            val files=stage.walkTopDown().filter{it.isFile&&it.name!="cashtracker-version.txt"&&it.name!=PermanentDeletion.FILE}.toList()
+            val files=stage.walkTopDown().filter{it.isFile&&it.name !in setOf("cashtracker-version.txt",CashVault.OWNER_ENTRY,PermanentDeletion.FILE)}.toList()
             files.forEach { file ->
                 val name=file.relativeTo(stage).invariantSeparatorsPath
                 val dest = File(context.filesDir,name)

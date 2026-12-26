@@ -30,8 +30,10 @@ class CashMandatoryAccountUiTest {
             compose.onNodeWithText("تخطي الآن").assertDoesNotExist()
             compose.onNodeWithText("ابدأ استخدام CashTracker").assertDoesNotExist()
             compose.onNodeWithTag("home-sales-card").assertDoesNotExist()
-            assertEquals("مندوب تجريبي",CashOnboardingPrefs.representativeName(context))
-            assertEquals("100",CashOnboardingPrefs.representativeCode(context))
+            assertEquals("",CashOnboardingPrefs.representativeName(context))
+            assertEquals("مندوب تجريبي",context.getSharedPreferences("cashtracker_agent_profile",Context.MODE_PRIVATE).getString("name",null))
+            assertEquals("",CashOnboardingPrefs.representativeCode(context))
+            assertEquals("100",context.getSharedPreferences("cashtracker_agent_profile",Context.MODE_PRIVATE).getString("code",null))
         }
     }
 }

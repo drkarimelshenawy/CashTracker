@@ -59,30 +59,31 @@ import kotlinx.coroutines.delay
     }
 }
 @Composable internal fun CashStoragePanel(activity:ComponentActivity,onAccount:()->Unit){
+    val workspace=LocalCashVault.current
     val scope=rememberCoroutineScope()
     var busy by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
-    var status by remember{mutableStateOf(CashSyncPrefs.state(activity))}
-    var timestamp by remember{mutableLongStateOf(CashSyncPrefs.time(activity))}
-    var linked by remember{mutableStateOf(CashSyncPrefs.linked(activity))}
-    var auto by remember{mutableStateOf(CashSyncPrefs.automatic(activity))}
-    var localAuto by remember{mutableStateOf(CashSyncPrefs.localAuto(activity))}
-    var pdfEnabled by remember{mutableStateOf(CashSyncPrefs.pdfEnabled(activity))}
-    var pdfReceipts by remember{mutableStateOf(CashSyncPrefs.pdfReceipts(activity))}
-    var pdfStatus by remember{mutableStateOf(CashSyncPrefs.pdfState(activity))}
-    var pdfCount by remember{mutableIntStateOf(CashSyncPrefs.pdfCount(activity))}
+    var status by remember{mutableStateOf(CashSyncPrefs.state(workspace))}
+    var timestamp by remember{mutableLongStateOf(CashSyncPrefs.time(workspace))}
+    var linked by remember{mutableStateOf(CashSyncPrefs.linked(workspace))}
+    var auto by remember{mutableStateOf(CashSyncPrefs.automatic(workspace))}
+    var localAuto by remember{mutableStateOf(CashSyncPrefs.localAuto(workspace))}
+    var pdfEnabled by remember{mutableStateOf(CashSyncPrefs.pdfEnabled(workspace))}
+    var pdfReceipts by remember{mutableStateOf(CashSyncPrefs.pdfReceipts(workspace))}
+    var pdfStatus by remember{mutableStateOf(CashSyncPrefs.pdfState(workspace))}
+    var pdfCount by remember{mutableIntStateOf(CashSyncPrefs.pdfCount(workspace))}
     var confirmPdf by remember{mutableStateOf(false)}
     var confirmPdfReceipts by remember{mutableStateOf(false)}
-    var passwordSet by remember{mutableStateOf(CashSyncPrefs.passwordSet(activity))}
+    var passwordSet by remember{mutableStateOf(CashSyncPrefs.passwordSet(workspace))}
     var passwordDialog by remember{mutableStateOf(false)}
     var password by remember{mutableStateOf("")}
     var confirm by remember{mutableStateOf(false)}
-    val a=GoogleAccountSession.current(activity)
-    fun refresh(){linked=CashSyncPrefs.linked(activity);auto=CashSyncPrefs.automatic(activity);status=CashSyncPrefs.state(activity);timestamp=CashSyncPrefs.time(activity);passwordSet=CashSyncPrefs.passwordSet(activity);pdfEnabled=CashSyncPrefs.pdfEnabled(activity);pdfReceipts=CashSyncPrefs.pdfReceipts(activity);pdfStatus=CashSyncPrefs.pdfState(activity);pdfCount=CashSyncPrefs.pdfCount(activity)}
+    val a=GoogleAccountSession.current(workspace)
+    fun refresh(){linked=CashSyncPrefs.linked(workspace);auto=CashSyncPrefs.automatic(workspace);status=CashSyncPrefs.state(workspace);timestamp=CashSyncPrefs.time(workspace);passwordSet=CashSyncPrefs.passwordSet(workspace);pdfEnabled=CashSyncPrefs.pdfEnabled(workspace);pdfReceipts=CashSyncPrefs.pdfReceipts(workspace);pdfStatus=CashSyncPrefs.pdfState(workspace);pdfCount=CashSyncPrefs.pdfCount(workspace)}
     fun authorized(token:String){
-        val account=GoogleAccountSession.current(activity)?:run{busy=false;return}
+        val account=GoogleAccountSession.current(workspace)?:run{busy=false;return}
         scope.launch{
-            try{withContext(Dispatchers.IO){CashSyncPrefs.link(activity,account);try{DriveSyncStore(activity,account,token).verifyAccount();CashSyncPrefs.auto(activity,true)}catch(e:Exception){CashSyncPrefs.unlink(activity);throw e}};message="تم ربط Google Drive؛ سيتم فحص البيانات قبل المزامنة"}
+            try{withContext(Dispatchers.IO){CashSyncPrefs.link(workspace,account);try{DriveSyncStore(workspace,account,token).verifyAccount();CashSyncPrefs.auto(workspace,true)}catch(e:Exception){CashSyncPrefs.unlink(workspace);throw e}};message="تم ربط Google Drive؛ سيتم فحص البيانات قبل المزامنة"}
             catch(_:Exception){message="تعذر ربط Drive بالحساب المحدد"}
             finally{busy=false;refresh()}
         }
@@ -104,7 +105,7 @@ import kotlinx.coroutines.delay
     fun sync(){
         busy=true;message=""
         scope.launch{
-            try{withContext(Dispatchers.IO){CashSyncCoordinator.sync(activity)};message="تم التحقق من المزامنة"}
+            try{withContext(Dispatchers.IO){CashSyncCoordinator.sync(workspace)};message="تم التحقق من المزامنة"}
             catch(_:Exception){message="لم تكتمل المزامنة؛ راجع الحالة أدناه"}
             finally{busy=false;refresh()}
         }
@@ -117,13 +118,13 @@ import kotlinx.coroutines.delay
             DetailLine("Google Drive",if(linked)"مرتبط" else "غير مرتبط")
             if(!linked)Button(enabled=!busy,onClick={confirm=true},modifier=Modifier.fillMaxWidth()){Text("ربط Google Drive")}
             else{
-                Row(verticalAlignment=Alignment.CenterVertically){Text("المزامنة التلقائية",Modifier.weight(1f));Switch(auto,{CashSyncPrefs.auto(activity,it);refresh()},enabled=!busy)}
+                Row(verticalAlignment=Alignment.CenterVertically){Text("المزامنة التلقائية",Modifier.weight(1f));Switch(auto,{CashSyncPrefs.auto(workspace,it);refresh()},enabled=!busy)}
                 DetailLine("آخر مزامنة",if(timestamp==0L)"لم تتم بعد" else java.text.DateFormat.getDateTimeInstance().format(java.util.Date(timestamp)))
                 DetailLine("الحالة",when(status){"syncing"->"جارٍ المزامنة";"synced"->"تم التحقق";"conflict"->"تعارض بيانات – لم يتم استبدال أي سجل";"permission"->"يلزم إعادة التفويض";"password"->"يلزم إدخال كلمة سر النسخة";"account"->"الحساب غير مطابق";"pending"->"في انتظار الاتصال أو حل المشكلة";else->"جاهزة للفحص"})
                 Button(enabled=!busy,onClick=::sync,modifier=Modifier.fillMaxWidth()){Text("مزامنة الآن")}
                 if(status=="permission")OutlinedButton(enabled=!busy,onClick=::connect,modifier=Modifier.fillMaxWidth()){Text("إعادة التفويض")}
                 if(status=="conflict")Text("احتفظنا بالنسخ المحلية والسحابية. لو الكشف المفتوح هو سبب التعارض، افتح كشفًا جديدًا ثم أعد المزامنة. لا تستبدل البيانات يدويًا.",style=MaterialTheme.typography.bodySmall)
-                OutlinedButton(enabled=!busy,onClick={CashSyncPrefs.unlink(activity);refresh()},modifier=Modifier.fillMaxWidth()){Text("فصل Google Drive")}
+                OutlinedButton(enabled=!busy,onClick={CashSyncPrefs.unlink(workspace);refresh()},modifier=Modifier.fillMaxWidth()){Text("فصل Google Drive")}
             }
         }
         if(busy||status=="syncing")LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -134,7 +135,7 @@ import kotlinx.coroutines.delay
             Text("حفظ كشوف PDF على Drive",Modifier.weight(1f))
             Switch(pdfEnabled,{on->
                 if(on)confirmPdf=true
-                else runCatching{CashSyncPrefs.pdfEnabled(activity,false)}.onFailure{message="تعذر تغيير الإعداد"}
+                else runCatching{CashSyncPrefs.pdfEnabled(workspace,false)}.onFailure{message="تعذر تغيير الإعداد"}
                 refresh()
             },enabled=!busy)
         }
@@ -145,7 +146,7 @@ import kotlinx.coroutines.delay
                 Text("إضافة إيصالات السداد إلى PDF",Modifier.weight(1f))
                 Switch(pdfReceipts,{on->
                     if(on)confirmPdfReceipts=true
-                    else runCatching{CashSyncPrefs.pdfReceipts(activity,false)}.onFailure{message="تعذر تغيير الإعداد"}
+                    else runCatching{CashSyncPrefs.pdfReceipts(workspace,false)}.onFailure{message="تعذر تغيير الإعداد"}
                     refresh()
                 },enabled=!busy)
             }
@@ -167,24 +168,24 @@ import kotlinx.coroutines.delay
     }
     if(confirmPdf)AlertDialog(onDismissRequest={confirmPdf=false},title={Text("مزامنة كشوف PDF؟")},
         text={Text("ستُرفع الكشوف المحفوظة الحالية والجديدة إلى مجلد CashTracker PDF في حساب "+a?.email+". ملفات PDF قابلة للقراءة وليست مشفرة بكلمة مرور حتى لو كانت مزامنة البيانات مشفرة. الإيصالات غير مضافة افتراضيًا.")},
-        confirmButton={TextButton(onClick={confirmPdf=false;runCatching{CashSyncPrefs.pdfEnabled(activity,true)}.onFailure{message="تعذر تفعيل مزامنة PDF"};refresh()}){Text("تفعيل")}},
+        confirmButton={TextButton(onClick={confirmPdf=false;runCatching{CashSyncPrefs.pdfEnabled(workspace,true)}.onFailure{message="تعذر تفعيل مزامنة PDF"};refresh()}){Text("تفعيل")}},
         dismissButton={TextButton(onClick={confirmPdf=false}){Text("إلغاء")}})
     if(confirmPdfReceipts)AlertDialog(onDismissRequest={confirmPdfReceipts=false},title={Text("إرفاق إيصالات السداد؟")},
         text={Text("سيتم تضمين الإيصالات المحفوظة في نسخ PDF القادمة على Google Drive. قد يزيد ذلك حجم الملفات واستهلاك الإنترنت.")},
-        confirmButton={TextButton(onClick={confirmPdfReceipts=false;runCatching{CashSyncPrefs.pdfReceipts(activity,true)}.onFailure{message="تعذر تغيير الإعداد"};refresh()}){Text("تفعيل الإيصالات")}},
+        confirmButton={TextButton(onClick={confirmPdfReceipts=false;runCatching{CashSyncPrefs.pdfReceipts(workspace,true)}.onFailure{message="تعذر تغيير الإعداد"};refresh()}){Text("تفعيل الإيصالات")}},
         dismissButton={TextButton(onClick={confirmPdfReceipts=false}){Text("إلغاء")}})
     if(linked)FormGroup("تشفير المزامنة (اختياري)"){
         DetailLine("كلمة السر",if(passwordSet)"محفوظة بأمان على الجهاز" else "غير مفعّلة")
         Text("بدون كلمة سر تُحمى الملفات بواسطة حساب Google وصلاحيات Drive؛ لا يوجد تشفير إضافي بكلمة سر. النسخ المشفرة تحتاج نفس كلمة السر على الأجهزة الأخرى.",style=MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled=!busy,onClick={password="";passwordDialog=true},modifier=Modifier.fillMaxWidth()){Text(if(passwordSet)"تعديل كلمة السر" else "إعداد كلمة سر اختيارية")}
-        if(passwordSet)TextButton(enabled=!busy,onClick={CashSyncPrefs.setPassword(activity,"");refresh();message="أزيلت كلمة السر المحلية فقط؛ النسخ المشفرة السابقة لم تتغير"}){Text("إزالة كلمة السر من الجهاز")}
+        if(passwordSet)TextButton(enabled=!busy,onClick={CashSyncPrefs.setPassword(workspace,"");refresh();message="أزيلت كلمة السر المحلية فقط؛ النسخ المشفرة السابقة لم تتغير"}){Text("إزالة كلمة السر من الجهاز")}
     }
     FormGroup("النسخ المحلي التلقائي"){
-        Row(verticalAlignment=Alignment.CenterVertically){Text("نسخة يومية خاصة بالتطبيق",Modifier.weight(1f));Switch(localAuto,{localAuto=it;CashSyncPrefs.localAuto(activity,it)})}
+        Row(verticalAlignment=Alignment.CenterVertically){Text("نسخة يومية خاصة بالتطبيق",Modifier.weight(1f));Switch(localAuto,{localAuto=it;CashSyncPrefs.localAuto(workspace,it)})}
         Text("تُحفظ آخر 7 نسخ داخل مساحة التطبيق الخاصة. استخدم تصدير النسخة الاحتياطية للحماية عند حذف التطبيق.",style=MaterialTheme.typography.bodySmall)
     }
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("ربط حساب Google Drive؟")},text={Text("قد تُرفع بيانات التحصيل والعملاء والمرفقات المحفوظة إلى حساب "+a?.email+". كلمة سر المزامنة اختيارية. لن تُستبدل البيانات المتعارضة تلقائيًا.")},confirmButton={TextButton(onClick={confirm=false;connect()}){Text("ربط")}},dismissButton={TextButton(onClick={confirm=false}){Text("إلغاء")}})
-    if(passwordDialog)AlertDialog(onDismissRequest={passwordDialog=false},title={Text("كلمة سر المزامنة")},text={OutlinedTextField(password,{password=it},label={Text("8 أحرف على الأقل")},visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())},confirmButton={TextButton(enabled=password.length>=8,onClick={runCatching{CashSyncPrefs.setPassword(activity,password)}.onSuccess{passwordDialog=false;password="";refresh()}.onFailure{message="تعذر حفظ كلمة السر"}}){Text("حفظ")}},dismissButton={TextButton(onClick={passwordDialog=false;password=""}){Text("إلغاء")}})
+    if(passwordDialog)AlertDialog(onDismissRequest={passwordDialog=false},title={Text("كلمة سر المزامنة")},text={OutlinedTextField(password,{password=it},label={Text("8 أحرف على الأقل")},visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())},confirmButton={TextButton(enabled=password.length>=8,onClick={runCatching{CashSyncPrefs.setPassword(workspace,password)}.onSuccess{passwordDialog=false;password="";refresh()}.onFailure{message="تعذر حفظ كلمة السر"}}){Text("حفظ")}},dismissButton={TextButton(onClick={passwordDialog=false;password=""}){Text("إلغاء")}})
 }
 
 @Composable private fun CashGoogleAvatar(a:GoogleAccountSession.Account){

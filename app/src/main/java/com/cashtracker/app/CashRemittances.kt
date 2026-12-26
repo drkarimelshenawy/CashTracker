@@ -139,7 +139,7 @@ internal fun parseRemittanceAmount(input:String):BigDecimal? {
     }
 }
 @Composable internal fun CashRemitDialog(sheet:CollectionSheet,onDismiss:()->Unit,onSave:(BigDecimal,Uri)->Unit){
-    val context=LocalContext.current
+    val context=LocalCashVault.current
     var amount by androidx.compose.runtime.saveable.rememberSaveable(sheet.id){mutableStateOf(sheet.pendingRemittance.toPlainString())}
     var uriText by androidx.compose.runtime.saveable.rememberSaveable(sheet.id){mutableStateOf<String?>(null)}
     val uri=uriText?.let(Uri::parse)

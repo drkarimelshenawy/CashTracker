@@ -9,6 +9,7 @@ import java.io.File
 class CustomerStore(private val context: Context) {
     private val file = AtomicFile(File(context.filesDir, "customers.json"))
     @Synchronized fun read(): List<Customer> {
+        CashVault.checkActive(context)
         val bytes = try { file.readFully() } catch (e: java.io.FileNotFoundException) { return emptyList() }
         val a = JSONArray(String(bytes, Charsets.UTF_8))
         val deleted=PermanentDeletion.read(context.filesDir).catalogCustomers
@@ -17,10 +18,12 @@ class CustomerStore(private val context: Context) {
         }.filterNot{it.id in deleted}
     }
     @Synchronized fun removeFromCatalog(id:String)=synchronized(CashDataLock.lock){
+        CashVault.checkActive(context)
         require(read().any{it.id==id})
         PermanentDeletion.removeCustomerFromCatalog(context,id)
     }
     @Synchronized fun add(name: String): Customer = synchronized(CashDataLock.lock) {
+        CashVault.checkActive(context)
         val old = read()
         val clean = name.trim()
         require(clean.isNotBlank())

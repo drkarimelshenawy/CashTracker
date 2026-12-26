@@ -17,6 +17,7 @@ object BackupExport {
             zip.putNextEntry(ZipEntry("cashtracker-version.txt"))
             zip.write("CashTracker backup schema 1".toByteArray(Charsets.UTF_8))
             zip.closeEntry()
+            CashVault.ownerKey(context)?.let{owner->zip.putNextEntry(ZipEntry(CashVault.OWNER_ENTRY));zip.write(owner.toByteArray(Charsets.UTF_8));zip.closeEntry()}
             sources.forEach { name ->
                 val source = File(root,name)
                 if(source.exists()) source.walkTopDown().filter { it.isFile && listOf(".tmp", ".bak", ".new").none { suffix -> it.name.endsWith(suffix) } }.forEach { file ->

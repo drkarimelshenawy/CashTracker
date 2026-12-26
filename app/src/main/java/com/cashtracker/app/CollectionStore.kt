@@ -17,6 +17,7 @@ class CollectionStore(private val context: Context) {
         return AtomicFile(File(dir, "$id.json"))
     }
     @Synchronized fun save(sheet: CollectionSheet):Unit = synchronized(CashDataLock.lock) {
+        CashVault.checkActive(context)
         // The collection editor owns invoices only. Preserve the current separate company ledger.
         val existing=if(sheet.id in ids()) read(sheet.id) else null
         writeSheet(sheet.copy(remittances=existing?.remittances ?: sheet.remittances),existing)
@@ -34,6 +35,7 @@ class CollectionStore(private val context: Context) {
     }
     /** Fresh saved values, never a draft or stale UI snapshot. Receipt and record share the data lock. */
     @Synchronized fun addRemittance(id:String, amount:java.math.BigDecimal, uri:android.net.Uri):CollectionSheet = synchronized(CashDataLock.lock) {
+        CashVault.checkActive(context)
         val current=read(id)
         val entry=CompanyRemittance(amount=amount)
         val updated=current.addRemittance(entry)
@@ -44,6 +46,7 @@ class CollectionStore(private val context: Context) {
         updated
     }
     @Synchronized fun deleteRemittance(id:String, remittanceId:String):CollectionSheet = synchronized(CashDataLock.lock) {
+        CashVault.checkActive(context)
         val current=read(id)
         require(current.remittances.any{it.id==remittanceId})
         PermanentDeletion.deleteRemittance(context,current,remittanceId)
@@ -51,6 +54,7 @@ class CollectionStore(private val context: Context) {
     }
     @Synchronized fun read(id: String): CollectionSheet = synchronized(CashDataLock.lock){requireNotNull(PermanentDeletion.read(context.filesDir).filter(decode(JSONObject(String(file(id).readFully(), Charsets.UTF_8)))))}
     @Synchronized fun ids(): List<String> = synchronized(CashDataLock.lock){
+        CashVault.checkActive(context)
         val removed=PermanentDeletion.read(context.filesDir).sheets
         dir.listFiles().orEmpty().mapNotNull {
         when {
@@ -61,6 +65,7 @@ class CollectionStore(private val context: Context) {
     }.distinct().filterNot{it in removed}.sorted()
     }
     @Synchronized fun findNumber(number:String):List<CollectionSheet> {
+        CashVault.checkActive(context)
         val key=collectionNumberKey(number)
         return if(key.isBlank()) emptyList() else ids().map{read(it)}.filter{collectionNumberKey(it.number)==key}
     }

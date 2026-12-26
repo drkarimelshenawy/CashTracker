@@ -40,9 +40,10 @@ import kotlinx.coroutines.withContext
 /** The setup marker is independent from all business, account, sync and permission state. */
 internal object CashOnboardingPrefs {
     private fun prefs(c:Context)=c.getSharedPreferences("ct_welcome_v1",Context.MODE_PRIVATE)
-    private fun profile(c:Context)=c.getSharedPreferences("cashtracker_agent_profile",Context.MODE_PRIVATE)
+    private fun profile(c:Context)=CashVault.preferences(c,"cashtracker_agent_profile")
 
     fun enterIfNeeded(c:Context):Boolean{
+        CashVault.prepareLegacy(c)
         val p=prefs(c)
         val rep=profile(c)
         val show=CashOnboardingPolicy.shouldShow(p.getBoolean("completed",false),p.getBoolean("started",false),
@@ -90,6 +91,10 @@ internal object CashOnboardingPrefs {
 
     fun go(next:Int){
         val target=CashOnboardingPolicy.resumeStep(next,AppCoreInstallation.enabled(activity),GoogleAccountSession.verifiedForAccess(activity))
+        if(target==CashOnboardingPolicy.REPRESENTATIVE&&step!=target){
+            representative=CashOnboardingPrefs.representativeName(activity)
+            repCode=CashOnboardingPrefs.representativeCode(activity).let{if(isInvoiceDigits(it))invoiceDigits(it) else ""}
+        }
         step=target
         CashOnboardingPrefs.step(activity,target)
         message=if(target!=next&&target==CashOnboardingPolicy.ACCOUNT)"سجّل الدخول بحساب Google للمتابعة." else ""
@@ -158,6 +163,7 @@ internal object CashOnboardingPrefs {
                 val signed=GoogleAccountSession.signIn(activity,expectedEmail)
                 account=signed.account.takeIf{GoogleAccountSession.verifiedForAccess(activity)};linked=CashSyncPrefs.linked(activity)
                 if(account==null){message="تعذر التحقق من حساب Google. حاول مرة أخرى.";return@launch}
+                representative=CashOnboardingPrefs.representativeName(activity);repCode=CashOnboardingPrefs.representativeCode(activity)
                 message=if(signed.complete)"تم تسجيل الدخول إلى حسابك." else "تم تسجيل الدخول، لكن لم يكتمل الاتصال. يمكنك المحاولة لاحقًا."
             }catch(e:CancellationException){throw e}
             catch(_:androidx.credentials.exceptions.GetCredentialCancellationException){message="تم إلغاء تسجيل الدخول. تسجيل الدخول مطلوب للمتابعة."}
@@ -171,17 +177,18 @@ internal object CashOnboardingPrefs {
         val selected=GoogleAccountSession.current(activity)
         val expected=requestedDriveUid
         if(selected==null||selected.uid!=expected){busy=false;requestedDriveUid=null;message="الحساب غير مطابق. حاول مرة أخرى.";return}
+        val workspace=CashVault.openOrNull(activity)?:run{busy=false;requestedDriveUid=null;return}
         busy=true
         scope.launch{
             try{
                 withContext(Dispatchers.IO){
                     // Same verified link and sync participants used by CashStoragePanel.
-                    CashSyncPrefs.link(activity,selected)
+                    CashSyncPrefs.link(workspace,selected)
                     try{
-                        DriveSyncStore(activity,selected,token).verifyAccount()
-                        CashSyncPrefs.auto(activity,true)
+                        DriveSyncStore(workspace,selected,token).verifyAccount()
+                        CashSyncPrefs.auto(workspace,true)
                     }catch(e:Exception){
-                        if(CashSyncPrefs.uid(activity)==selected.uid)CashSyncPrefs.unlink(activity)
+                        if(CashVault.valid(workspace)&&CashSyncPrefs.uid(workspace)==selected.uid)CashSyncPrefs.unlink(workspace)
                         throw e
                     }
                 }
@@ -246,6 +253,7 @@ internal object CashOnboardingPrefs {
                             val signed=account
                             if(signed==null){
                                 Text("سجّل الدخول بحساب Google للمتابعة. ربط Google Drive والمزامنة اختياريان.")
+                                if(CashVault.hasUnclaimedLegacy(activity))Text("توجد بيانات قديمة محفوظة لم يتم ربطها بحساب موثّق. لن تُنقل تلقائيًا إلى حساب جديد.",style=MaterialTheme.typography.bodySmall)
                                 Button(enabled=!busy,onClick={signIn()},modifier=Modifier.fillMaxWidth()){Text("تسجيل الدخول باستخدام Google")}
                             }else{
                                 DetailLine("الحساب",signed.email)

@@ -31,7 +31,7 @@ internal object CashPdfArchiveSync {
             active()
             ZipFile(confirmedZip).use{zip->
                 val entries=zip.entries().toList().filter{!it.isDirectory}
-                require(entries.size<=10001&&entries.map{it.name}.distinct().size==entries.size)
+                require(entries.size<=10002&&entries.map{it.name}.distinct().size==entries.size)
                 val receipts=if(includeReceipts)entries.map{it.name}.filter{receiptPath.matches(it)} else emptyList()
                 val reports=entries.mapNotNull{entry->
                     val match=sheetPath.matchEntire(entry.name)?:return@mapNotNull null
