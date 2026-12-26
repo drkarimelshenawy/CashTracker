@@ -92,6 +92,24 @@ public final class LeaseGate {
             return now.elapsed-anchor.requestElapsed>=c.expiresAt-c.issuedAt?Status.EXPIRED:Status.ACTIVE;
         }catch(Exception e){return Status.RECHECK_REQUIRED;}
     }
+    /** Read-only user-facing metadata from the signed, exact-bound, currently active lease.
+     * No token, device ID, license ID or challenge is exposed to the presentation layer.
+     */
+    public static final class DisplayInfo {
+        public final String tier;
+        public final long issuedAt,licenseExpiresAt,offlineUntil,estimatedServerTime;
+        private DisplayInfo(Claims c,long now){
+            tier=c.tier;issuedAt=c.issuedAt;licenseExpiresAt=c.licenseExpiresAt;offlineUntil=c.expiresAt;estimatedServerTime=now;
+        }
+        public long remainingMillis(){return Math.max(0L,licenseExpiresAt-estimatedServerTime);}
+    }
+    public DisplayInfo displayInfo(Anchor anchor,Binding binding,Clock now){
+        try{
+            if(check(anchor,binding,now)!=Status.ACTIVE)return null;
+            Claims c=verify(anchor.token,binding);
+            return new DisplayInfo(c,Math.addExact(c.issuedAt,now.elapsed-anchor.requestElapsed));
+        }catch(Exception e){return null;}
+    }
     // JOSE ES256 uses fixed-width unsigned r||s; Java Signature expects ASN.1 DER.
     static byte[] rawToDer(byte[] raw){
         if(raw.length!=64)throw new IllegalArgumentException("signature length");
