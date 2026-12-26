@@ -39,13 +39,18 @@ internal object GoogleAccountSession {
         }
         return Account(email.lowercase(java.util.Locale.ROOT),p.getString("name","").orEmpty(),email,p.getString("photo",null))
     }
-    suspend fun signIn(activity:ComponentActivity):SignInResult{
+    fun registryRetryRequired(c:Context):Boolean =
+        AppCoreInstallation.configured() && current(c)!=null && prefs(c).getBoolean("registry_retry_required",false)
+
+    suspend fun signIn(activity:ComponentActivity,expectedEmail:String?=null):SignInResult{
         val option=GetSignInWithGoogleOption.Builder(CLIENT).build()
         val result=CredentialManager.create(activity).getCredential(activity,GetCredentialRequest.Builder().addCredentialOption(option).build())
         val cred=result.credential
         require(cred is CustomCredential&&cred.type==GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
         val google=GoogleIdTokenCredential.createFrom(cred.data)
         var email=google.id;var name=google.displayName.orEmpty();var photo=google.profilePictureUri?.toString()
+        // Retry confirms the selected account, without silently switching to a different one.
+        require(expectedEmail==null || email.equals(expectedEmail,true))
         if(AppCoreInstallation.configured()){
             val user=withContext(Dispatchers.IO){Tasks.await(auth(activity).signInWithCredential(GoogleAuthProvider.getCredential(google.idToken,null)),30,TimeUnit.SECONDS).user}
             require(user!=null&&!user.isAnonymous&&user.isEmailVerified&&user.email?.equals(email,true)==true)
@@ -54,14 +59,19 @@ internal object GoogleAccountSession {
         require(email.isNotBlank())
         val p=prefs(activity);val prev=p.getString("email",null)
         if(prev!=null&&!prev.equals(email,true))CashSyncPrefs.unlink(activity)
-        check(p.edit().putString("email",email).putString("name",name).putString("photo",photo).commit())
+        val configured=AppCoreInstallation.configured()
+        // Persist unresolved state with the selected account. An interrupted attempt can be retried after reopening.
+        check(p.edit().putString("email",email).putString("name",name).putString("photo",photo)
+            .putBoolean("registry_retry_required",configured).commit())
         val account=checkNotNull(current(activity))
         // One explicit Google sign-in completes both the local session and the verified account registration.
-        val complete=!AppCoreInstallation.configured() || CashAccountSignInPolicy.register(
+        val complete=!configured || CashAccountSignInPolicy.register(
             canAttempt={current(activity)?.email?.equals(account.email,true)==true},
             attempt={CashAccountReporter.register(activity,account.email,true)},
             pause={delay(1200)}
         )
+        if(complete && current(activity)?.email?.equals(account.email,true)==true)
+            check(p.edit().putBoolean("registry_retry_required",false).commit())
         return SignInResult(account,complete)
     }
     /** Uses the already verified, isolated Google session; tokens never enter local preferences. */

@@ -79,6 +79,7 @@ internal object CashOnboardingPrefs {
         CashOnboardingPrefs.step(activity),AppCoreInstallation.enabled(activity)))}
     var message by remember{mutableStateOf("")}
     var busy by remember{mutableStateOf(false)}
+    var retryRequired by remember{mutableStateOf(GoogleAccountSession.registryRetryRequired(activity))}
     var account by remember{mutableStateOf(GoogleAccountSession.current(activity))}
     var linked by remember{mutableStateOf(CashSyncPrefs.linked(activity))}
     var confirmDrive by remember{mutableStateOf(false)}
@@ -134,7 +135,7 @@ internal object CashOnboardingPrefs {
     }
     LaunchedEffect(foreground){
         if(foreground){
-            account=GoogleAccountSession.current(activity);linked=CashSyncPrefs.linked(activity)
+            account=GoogleAccountSession.current(activity);linked=CashSyncPrefs.linked(activity);retryRequired=GoogleAccountSession.registryRetryRequired(activity)
             if(AppCoreInstallation.consent(activity)&&!AppCoreInstallation.androidPermissionGranted(activity))AppCoreInstallation.refresh(activity,true)
             if(step!=CashOnboardingPolicy.NOTIFICATIONS&&!AppCoreInstallation.enabled(activity)){
                 go(CashOnboardingPolicy.NOTIFICATIONS)
@@ -148,17 +149,17 @@ internal object CashOnboardingPrefs {
         }
     }
 
-    fun signIn(){
+    fun signIn(expectedEmail:String?=null){
         busy=true;message=""
         scope.launch{
             try{
-                val signed=GoogleAccountSession.signIn(activity)
+                val signed=GoogleAccountSession.signIn(activity,expectedEmail)
                 account=signed.account;linked=CashSyncPrefs.linked(activity)
                 message=if(signed.complete)"تم تسجيل الدخول إلى حسابك." else "تم تسجيل الدخول، لكن لم يكتمل الاتصال. يمكنك المحاولة لاحقًا."
             }catch(e:CancellationException){throw e}
             catch(_:androidx.credentials.exceptions.GetCredentialCancellationException){message="تم إلغاء تسجيل الدخول. يمكنك التخطي والمحاولة لاحقًا."}
             catch(_:Exception){message="تعذر تسجيل الدخول الآن. يمكنك التخطي والعمل دون إنترنت."}
-            finally{busy=false}
+            finally{retryRequired=GoogleAccountSession.registryRetryRequired(activity);busy=false}
         }
     }
 
@@ -242,10 +243,12 @@ internal object CashOnboardingPrefs {
                             val signed=account
                             if(signed==null){
                                 Text("ننصح بربط حساب Google الشخصي، لتسهيل استعادة بياناتك بعد ربط Drive. ويمكنك استخدام التطبيق دون حساب.")
-                                Button(enabled=!busy,onClick=::signIn,modifier=Modifier.fillMaxWidth()){Text("تسجيل الدخول باستخدام Google")}
+                                Button(enabled=!busy,onClick={signIn()},modifier=Modifier.fillMaxWidth()){Text("تسجيل الدخول باستخدام Google")}
                                 TextButton(enabled=!busy,onClick={go(CashOnboardingPolicy.REPRESENTATIVE)},modifier=Modifier.fillMaxWidth()){Text("تخطي الآن")}
                             }else{
                                 DetailLine("الحساب",signed.email)
+                                if(CashAccountSignInPolicy.showRetry(true,retryRequired,busy))
+                                    OutlinedButton(onClick={signIn(signed.email)},modifier=Modifier.fillMaxWidth()){Text("تأكيد الحساب")}
                                 if(linked){
                                     Text("Google Drive مرتبط. المزامنة مستقلة عن حساب التطبيق.")
                                     Button(enabled=!busy,onClick={go(CashOnboardingPolicy.REPRESENTATIVE)},modifier=Modifier.fillMaxWidth()){Text("متابعة")}

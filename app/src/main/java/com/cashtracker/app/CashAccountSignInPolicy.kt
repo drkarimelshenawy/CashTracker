@@ -4,6 +4,9 @@ import kotlinx.coroutines.CancellationException
 
 /** Retry once only inside the same explicit Google sign-in action; never after account changes. */
 internal object CashAccountSignInPolicy {
+    fun showRetry(hasAccount:Boolean,unresolved:Boolean,busy:Boolean):Boolean =
+        hasAccount && unresolved && !busy
+
     suspend fun register(canAttempt:()->Boolean,attempt:suspend ()->Boolean,pause:suspend ()->Unit):Boolean {
         repeat(2) { index ->
             if(!canAttempt())return false

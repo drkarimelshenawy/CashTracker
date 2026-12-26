@@ -6,6 +6,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CashAccountSignInPolicyTest {
+    @Test fun confirmationOnlyForUnresolvedSignedInAccountAndNotDuringRetry() {
+        for(account in listOf(false,true))for(unresolved in listOf(false,true))for(busy in listOf(false,true))
+            assertEquals(account&&unresolved&&!busy,CashAccountSignInPolicy.showRetry(account,unresolved,busy))
+    }
     @Test fun successfulSignInRegistersOnceWithoutAnotherAction()=runBlocking {
         var calls=0
         assertTrue(CashAccountSignInPolicy.register({true},{calls++;true},{error("unexpected retry")}))
