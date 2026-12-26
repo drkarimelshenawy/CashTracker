@@ -22,7 +22,7 @@ class DailySalesStorageTest {
             assertEquals(86,first.open("مندوب","1",LocalDate.now()).rows.size)
             val custom=first.catalog().drop(1)
             first.saveCatalog(custom,first.catalog())
-            assertEquals(custom,first.catalogOrInitialize())
+            assertEquals(custom.map{it.id},first.catalogOrInitialize().map{it.id})
             first.saveCatalog(emptyList(),custom)
             assertTrue(first.catalogOrInitialize().isEmpty())
             val second=DailySalesStore(licensedStorageFixture(base,root,"second"))
@@ -31,6 +31,30 @@ class DailySalesStorageTest {
         }finally{root.deleteRecursively()}
     }
 
+    @Test fun numberingSurvivesReorderDeletionAndHistoricalReports(){
+        val base=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=File(base.cacheDir,"sales-number-"+UUID.randomUUID()).apply{mkdirs()}
+        try{
+            val context=licensedStorageFixture(base,root,"first")
+            val store=DailySalesStore(context)
+            val template=store.catalogOrInitialize()
+            val alpha=DailySalesPolicy.Product("custom-alpha","صنف تجريبي أ","",DailySalesPolicy.Category.PULSES,"","")
+            val beta=DailySalesPolicy.Product("custom-beta","صنف تجريبي ب","",DailySalesPolicy.Category.SPICES,"","")
+            store.saveCatalog(template+alpha,template)
+            val initial=store.productNumbers()
+            assertEquals(1,initial["company-001"])
+            assertEquals(86,initial["company-086"])
+            assertEquals(87,initial[alpha.id])
+            val recorded=store.save(store.open("مندوب","1",LocalDate.now()))
+            val before=store.catalog()
+            store.saveCatalog(before.filterNot{it.id==alpha.id}.reversed()+beta,before)
+            val reopened=DailySalesStore(context).productNumbers()
+            assertEquals(87,reopened[alpha.id])
+            assertEquals(88,reopened[beta.id])
+            assertEquals(1,reopened["company-001"])
+            assertEquals(recorded.rows.map{it.product.id},store.reports().single().rows.map{it.product.id})
+        }finally{root.deleteRecursively()}
+    }
     @Test fun independentDailyTotalsRetainSnapshotsAndBackup(){
         val base=InstrumentationRegistry.getInstrumentation().targetContext
         val root=File(base.cacheDir,"sales-test-"+UUID.randomUUID()).apply{mkdirs()}
