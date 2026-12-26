@@ -91,7 +91,7 @@ internal fun licenseRemaining(millis:Long):String{
                 scope.launch{
                     refreshing=true;message=""
                     val outcome=withContext(Dispatchers.IO){
-                        val result=CashLicenseRuntime.pollStatus(activity)
+                        val result=runCatching{CashLicenseRuntime.pollStatus(activity)}.getOrDefault(LicenseStatusContract.Outcome.UNKNOWN)
                         if(result.confirmedDenial())runCatching{CashSyncPrefs.pauseForAccountSwitch(activity)}
                         result
                     }
