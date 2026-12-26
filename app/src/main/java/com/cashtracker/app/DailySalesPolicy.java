@@ -39,6 +39,28 @@ public final class DailySalesPolicy {
         public Unit unit() { return category.unit; }
         public boolean allowsFractions() { return category.increment == 1; }
     }
+    /** The supplied company's printed ordering is immutable; never renumber after filtering/deletion. */
+    public static Integer companyNumber(String id) {
+        if(id==null||!id.matches("company-[0-9]{3}"))return null;
+        int n=Integer.parseInt(id.substring(8));
+        return n>=1&&n<=86?n:null;
+    }
+    public static Integer parseProductNumber(String text) {
+        if(text==null)return null;
+        text=text.trim();
+        if(text.isEmpty()||text.length()>10)return null;
+        long n=0;
+        for(int i=0;i<text.length();i++){
+            char c=text.charAt(i);int d;
+            if(c>='0'&&c<='9')d=c-'0';
+            else if(c>='٠'&&c<='٩')d=c-'٠';
+            else if(c>='۰'&&c<='۹')d=c-'۰';
+            else return null;
+            n=n*10+d;
+            if(n>Integer.MAX_VALUE)return null;
+        }
+        return n>0?(int)n:null;
+    }
     public static boolean valid(Category category,int quarters) {
         return category != null && quarters >= 0 && quarters <= MAX_QUARTERS && quarters % category.increment == 0;
     }
