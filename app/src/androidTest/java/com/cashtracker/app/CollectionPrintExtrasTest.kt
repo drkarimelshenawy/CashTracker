@@ -79,7 +79,12 @@ class CollectionPrintExtrasTest {
                 var closurePixels=0;var signaturePixels=0
                 for(y in 0 until a.height)for(x in 0 until a.width)if(a.getPixel(x,y)!=b.getPixel(x,y)){
                     val inClosure=y in blankStart until totalStart&&x in px(14.9f)..px(194.4f)
-                    val inSignature=y in py(278.5f)..py(289f)&&x in px(87.5f)..px(122.5f)
+                    // Raster coverage uses floor/ceil of the fractional PDF coordinates, not rounded centers.
+                    val sigTop=kotlin.math.floor((278.5f+MediterraneoTemplate.CONTENT_SHIFT_Y)*842/297).toInt()
+                    val sigBottom=kotlin.math.ceil((289f+MediterraneoTemplate.CONTENT_SHIFT_Y)*842/297).toInt()
+                    val sigLeft=kotlin.math.floor(87.5f*595/210).toInt()
+                    val sigRight=kotlin.math.ceil(122.5f*595/210).toInt()
+                    val inSignature=y in sigTop..sigBottom&&x in sigLeft..sigRight
                     assertTrue("Changed outside permitted regions at $x,$y",inClosure||inSignature)
                     if(inClosure)closurePixels++ else signaturePixels++
                 }
