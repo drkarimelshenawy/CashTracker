@@ -24,6 +24,22 @@ object CollectionSheetPdf {
         } finally { signature?.recycle();logo.recycle() }
     }
 
+    /** Ignore transparent/near-white margins when aligning the uploaded ink to the signature rule. */
+    private fun signatureInkBounds(bitmap:Bitmap):Rect?{
+        var left=bitmap.width;var top=bitmap.height;var right=-1;var bottom=-1
+        val row=IntArray(bitmap.width)
+        for(y in 0 until bitmap.height){
+            bitmap.getPixels(row,0,bitmap.width,0,y,bitmap.width,1)
+            for(x in row.indices){
+                val pixel=row[x]
+                if(Color.alpha(pixel)>32&&minOf(Color.red(pixel),Color.green(pixel),Color.blue(pixel))<235){
+                    left=minOf(left,x);top=minOf(top,y);right=maxOf(right,x);bottom=maxOf(bottom,y)
+                }
+            }
+        }
+        return if(right>=left&&bottom>=top)Rect(left,top,right+1,bottom+1) else null
+    }
+
     private fun writeForm(sheet: CollectionSheet, output: OutputStream, logo: Bitmap, regular: Typeface, bold: Typeface, receipts: List<Pair<String, File>>,remittanceReceipts:List<Pair<String,File>>,signature:Bitmap?,closeBlankRows:Boolean) {
         val pages = sheet.pages(ROWS-1) // reserve last existing row, never change A4 table geometry
         val doc = PdfDocument()
@@ -120,9 +136,24 @@ object CollectionSheetPdf {
                     val blankTop=top+header+rows.size*rowHeight
                     val blankBottom=if(index==pages.lastIndex)top+header+(ROWS-1)*rowHeight else bottom
                     if(blankBottom-blankTop>1.8f){
-                        val closing=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.BLACK;strokeWidth=.7f;strokeCap=Paint.Cap.ROUND}
-                        c.save();c.clipRect(xs.first()+.5f,blankTop+.5f,xs.last()-.5f,blankBottom-.5f)
-                        c.drawLine(xs.last()-2f,blankTop+1.1f,xs.first()+2f,blankBottom-1.1f,closing);c.restore()
+                        val closing=Paint(Paint.ANTI_ALIAS_FLAG).apply{
+                            color=Color.rgb(119,119,119);strokeWidth=.32f
+                            style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND
+                        }
+                        val left=xs.first()+2f;val right=xs.last()-2f
+                        val start=blankTop+1.1f;val end=blankBottom-1.1f
+                        if(end>start){
+                            fun x(f:Float)=left+(right-left)*f
+                            fun y(f:Float)=start+(end-start)*f
+                            val curve=Path().apply{
+                                moveTo(x(1f),y(0f))
+                                cubicTo(x(.62f),y(.06f),x(.35f),y(.20f),x(.40f),y(.28f))
+                                cubicTo(x(.45f),y(.36f),x(.75f),y(.34f),x(.71f),y(.49f))
+                                cubicTo(x(.67f),y(.64f),x(.29f),y(.92f),x(0f),y(1f))
+                            }
+                            c.save();c.clipRect(xs.first()+.5f,blankTop+.5f,xs.last()-.5f,blankBottom-.5f)
+                            c.drawPath(curve,closing);c.restore()
+                        }
                     }
                 }
                 line(xs.first(),bottom,xs.last(),bottom)
@@ -136,10 +167,13 @@ object CollectionSheetPdf {
                 line(154f,283.2f,189f,283.2f)
                 // Use the actual owner-uploaded signature under the representative label only.
                 if(signature!=null){
-                    val left=87.5f;val right=122.5f;val sigTop=278.5f;val sigBottom=289f
-                    val scale=minOf((right-left)/signature.width,(sigBottom-sigTop)/signature.height)
-                    val w=signature.width*scale;val h=signature.height*scale
-                    c.drawBitmap(signature,null,RectF(left+(right-left-w)/2,sigTop+(sigBottom-sigTop-h)/2,left+(right-left+w)/2,sigTop+(sigBottom-sigTop+h)/2),Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                    val left=87.5f;val right=122.5f;val sigTop=278.5f;val baseline=283.2f
+                    val ink=signatureInkBounds(signature)
+                    if(ink!=null){
+                        val scale=minOf((right-left)/ink.width(),(baseline-sigTop)/ink.height())
+                        val w=ink.width()*scale;val h=ink.height()*scale
+                        c.drawBitmap(signature,ink,RectF((left+right-w)/2,baseline-h,(left+right+w)/2,baseline),Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                    }
                 }
                 doc.finishPage(page)
             }
