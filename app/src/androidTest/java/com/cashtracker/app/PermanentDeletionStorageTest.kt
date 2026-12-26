@@ -14,7 +14,7 @@ import org.junit.Test
 
 class PermanentDeletionStorageTest {
     @Test fun deletionScrubsSavedDraftAttachmentsAndOldBackupBeforeRestore(){
-        val base=InstrumentationRegistry.getInstrumentation().context
+        val base=InstrumentationRegistry.getInstrumentation().targetContext
         val root=File(base.cacheDir,"deletion-test-"+UUID.randomUUID()).apply{mkdirs()}
         val context=object:ContextWrapper(base){
             override fun getFilesDir()=File(root,"files").apply{mkdirs()}

@@ -1126,6 +1126,15 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 }
             }
         }
+        if(sheetId in savedIds&&(recordsOnly||sheet.remittances.isNotEmpty())){
+            FormGroup("وصولات التوريد"){
+                RemittanceBadge(sheet);RemittanceMetrics(sheet)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    if(sheet.remittances.isNotEmpty())OutlinedButton(onClick={remitHistory=sheetId},modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("عرض الوصولات ("+sheet.remittances.size+")")}
+                    if(sheet.pendingRemittance.signum()>0)Button(onClick={openRemittance(sheet)},modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("توريد الكشف")}
+                }
+            }
+        }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             FilterChip(selected=!recordsOnly,onClick={recordsOnly=false},label={Text("إضافة تحصيل")},modifier=Modifier.weight(1f))
             FilterChip(selected=recordsOnly,onClick={recordsOnly=true},label={Text("السجل ("+invoices.size+")")},modifier=Modifier.weight(1f))
