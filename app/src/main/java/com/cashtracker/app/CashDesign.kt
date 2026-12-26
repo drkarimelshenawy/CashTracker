@@ -276,43 +276,94 @@ internal fun cashMoney(value: BigDecimal): String =
         val navy=Color(0xFF102D43)
         val light=Color(0xFFD4E4EC)
         val emerald=Color(0xFF70E0B6)
+        val gold=Color(0xFFFFD68A)
+        val divider=Color(0xFF476177)
         val fraction=if(total.signum()>0)paid.divide(total,4,RoundingMode.HALF_UP).toFloat().coerceIn(0f,1f) else 0f
         Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),colors=CardDefaults.cardColors(containerColor=navy,contentColor=Color.White)){
-            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,color=Color.White)
-                    Text("$count فاتورة",style=small,color=light)
-                }
-                Text("إجمالي التحصيل",style=small,color=light)
-                Text(cashMoney(paid),style=MaterialTheme.typography.headlineMedium.copy(fontSize=28.sp),fontWeight=FontWeight.Bold,color=Color.White)
-                HorizontalDivider(color=Color(0xFF476177))
-                BoxWithConstraints(Modifier.fillMaxWidth()){
-                    if(maxWidth<250.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.4f){
-                        Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-                            CompactCashMetric("إجمالي الفواتير",cashMoney(total),Modifier.fillMaxWidth(),Color.White,light)
-                            CompactCashMetric("متبقي على العملاء",cashMoney(remaining),Modifier.fillMaxWidth(),Color.White,light)
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=10.dp)){
+                val stacked=maxWidth<250.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.35f
+                Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+                        Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold,color=Color.White)
+                        Text("$count فاتورة",style=small,color=light)
+                    }
+                    val amountStyle=MaterialTheme.typography.headlineMedium.copy(fontSize=24.sp,lineHeight=28.sp)
+                    if(stacked){
+                        Text("إجمالي التحصيل",style=small,color=light)
+                        Text(cashMoney(paid),style=amountStyle,fontWeight=FontWeight.Bold,color=Color.White)
+                    }else{
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
+                            Text("إجمالي التحصيل",Modifier.weight(1f),style=small,color=light)
+                            Text(cashMoney(paid),Modifier.weight(1.5f),style=amountStyle,fontWeight=FontWeight.Bold,color=Color.White,textAlign=TextAlign.End)
                         }
-                    }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                        CompactCashMetric("إجمالي الفواتير",cashMoney(total),Modifier.weight(1f),Color.White,light)
-                        CompactCashMetric("متبقي على العملاء",cashMoney(remaining),Modifier.weight(1f),Color.White,light)
                     }
-                }
-                if(total.signum()>0){
-                    LinearProgressIndicator(progress={fraction},modifier=Modifier.fillMaxWidth().height(6.dp),color=emerald,trackColor=Color(0xFF476177))
-                    Text("نسبة التحصيل "+(fraction*100).toInt()+"%",style=small,color=light)
-                }
-                if(remittance!=null){
-                    if(remittance.customerCredit.signum()>0)Text("زيادة سداد العملاء: "+cashMoney(remittance.customerCredit),color=light,style=small)
-                    HorizontalDivider(color=Color(0xFF476177))
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        CompactCashMetric("تم التوريد",cashMoney(remittance.remitted),Modifier.weight(1f),emerald,light)
-                        CompactCashMetric(if(remittance.excessRemittance.signum()>0)"زيادة توريد" else "متبقي للتوريد",cashMoney(if(remittance.excessRemittance.signum()>0)remittance.excessRemittance else remittance.pendingRemittance),Modifier.weight(1f),Color(0xFFFFD68A),light)
+                    HorizontalDivider(color=divider)
+                    if(stacked){
+                        Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
+                            HomeLedgerMetric("إجمالي الفواتير",cashMoney(total),Modifier.fillMaxWidth(),Color.White,light)
+                            HomeLedgerMetric("متبقي على العملاء",cashMoney(remaining),Modifier.fillMaxWidth(),Color.White,light)
+                        }
+                    }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                        HomeLedgerMetric("إجمالي الفواتير",cashMoney(total),Modifier.weight(1f),Color.White,light)
+                        HomeLedgerMetric("متبقي على العملاء",cashMoney(remaining),Modifier.weight(1f),Color.White,light)
                     }
-                    RemittanceBadge(remittance)
-                    if(onRemit!=null)Button(onClick=onRemit,enabled=remittance.pendingRemittance.signum()>0,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(10.dp)){Text("توريد الفاتورة")}
+                    if(total.signum()>0){
+                        val percent="نسبة التحصيل "+(fraction*100).toInt()+"%"
+                        if(stacked){
+                            Text(percent,style=small,color=light)
+                            LinearProgressIndicator(progress={fraction},modifier=Modifier.fillMaxWidth().height(4.dp),color=emerald,trackColor=divider)
+                        }else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text(percent,style=MaterialTheme.typography.labelSmall,color=light)
+                            LinearProgressIndicator(progress={fraction},modifier=Modifier.weight(1f).height(4.dp),color=emerald,trackColor=divider)
+                        }
+                    }
+                    if(remittance!=null){
+                        if(remittance.customerCredit.signum()>0){
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
+                                Text("زيادة سداد العملاء",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall,color=light)
+                                Text(cashMoney(remittance.customerCredit),style=small,color=gold,textAlign=TextAlign.End)
+                            }
+                        }
+                        HorizontalDivider(color=divider)
+                        val remitLabel=if(remittance.excessRemittance.signum()>0)"زيادة توريد" else "متبقي للتوريد"
+                        val remitValue=cashMoney(if(remittance.excessRemittance.signum()>0)remittance.excessRemittance else remittance.pendingRemittance)
+                        val remitColor=if(remittance.remittanceBalance.signum()==0)emerald else gold
+                        if(stacked){
+                            Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                HomeLedgerMetric("تم التوريد",cashMoney(remittance.remitted),Modifier.fillMaxWidth(),emerald,light)
+                                HomeLedgerMetric(remitLabel,remitValue,Modifier.fillMaxWidth(),remitColor,light)
+                            }
+                        }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                            HomeLedgerMetric("تم التوريد",cashMoney(remittance.remitted),Modifier.weight(1f),emerald,light)
+                            HomeLedgerMetric(remitLabel,remitValue,Modifier.weight(1f),remitColor,light)
+                        }
+                        // No disabled placeholder: fully supplied or empty reports end at the status.
+                        val canRemit=onRemit!=null&&remittance.pendingRemittance.signum()>0
+                        if(canRemit){
+                            if(stacked||maxWidth<290.dp){
+                                RemittanceBadge(remittance)
+                                HomeLedgerRemittanceButton(Modifier.fillMaxWidth(),onRemit!!)
+                            }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+                                Box(Modifier.weight(1f)){RemittanceBadge(remittance)}
+                                HomeLedgerRemittanceButton(Modifier.weight(1f),onRemit!!)
+                            }
+                        }else RemittanceBadge(remittance)
+                    }
                 }
             }
         }
+    }
+}
+/** A small two-line metric with no minimum height, allowing Arabic and amounts to wrap. */
+@Composable private fun HomeLedgerMetric(label:String,value:String,modifier:Modifier,ink:Color,muted:Color){
+    Column(modifier,verticalArrangement=Arrangement.spacedBy(1.dp)){
+        Text(label,style=MaterialTheme.typography.labelSmall,color=muted)
+        Text(value,style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.Bold,color=ink)
+    }
+}
+@Composable private fun HomeLedgerRemittanceButton(modifier:Modifier,onRemit:()->Unit){
+    Button(onClick=onRemit,modifier=modifier.heightIn(min=44.dp),shape=RoundedCornerShape(9.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=6.dp)){
+        Text("توريد الفاتورة",style=MaterialTheme.typography.labelMedium)
     }
 }
 /** The two central tasks stay compact and equally reachable from home. */
@@ -351,42 +402,90 @@ internal fun cashMoney(value: BigDecimal): String =
     }
 }
 @Composable internal fun CashSavedSheetCard(sheet:CollectionSheet,print:(()->Unit)?=null,delete:(()->Unit)?=null,remit:(()->Unit)?=null,history:(()->Unit)?=null,open:()->Unit){
-    Card(onClick=open,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),
-         colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),
-         border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
-        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
-                CashIconTile(R.drawable.nav_records)
-                Column(Modifier.weight(1f)){
-                    Text("كشف "+sheet.number.ifBlank{"بدون رقم"},style=MaterialTheme.typography.titleMedium)
-                    Text(sheet.date.toString()+" · "+sheet.agentName,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    val hasRemittance=remit!=null||history!=null
+    val remitLabel=if(sheet.excessRemittance.signum()>0)"زيادة توريد" else "متبقي للتوريد"
+    val remitValue=cashMoney(if(sheet.excessRemittance.signum()>0)sheet.excessRemittance else sheet.pendingRemittance)
+    val colors=MaterialTheme.colorScheme
+    val actions=buildList{
+        if(remit!=null&&sheet.pendingRemittance.signum()>0)add(SavedSheetAction("توريد الكشف",remit,primary=true))
+        if(history!=null&&sheet.remittances.isNotEmpty())add(SavedSheetAction("الوصولات",history,outlined=true))
+        if(print!=null)add(SavedSheetAction("طباعة / PDF",print))
+        if(delete!=null)add(SavedSheetAction("حذف الكشف",delete,destructive=true))
+    }
+    Card(onClick=open,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),
+         colors=CardDefaults.cardColors(containerColor=colors.surface),
+         border=BorderStroke(1.dp,colors.outlineVariant)){
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp)){
+            val fontScale=androidx.compose.ui.platform.LocalDensity.current.fontScale
+            val stacked=maxWidth<250.dp||fontScale>1.35f
+            Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                    Text("كشف "+sheet.number.ifBlank{"بدون رقم"},Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold)
+                    if(hasRemittance&&!stacked)RemittanceBadge(sheet)
+                    Text("‹",style=MaterialTheme.typography.titleMedium,color=colors.primary)
                 }
-                Text("‹",style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.primary)
-            }
-            if(remit!=null||history!=null)RemittanceBadge(sheet)
-            CashDivider()
-            BoxWithConstraints(Modifier.fillMaxWidth()){
-                if(maxWidth<270.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f){
-                    Column { DetailLine("المحصل",cashMoney(sheet.paid));DetailLine("متبقي على العملاء",cashMoney(sheet.outstandingCustomers));DetailLine("الفواتير",sheet.invoices.size.toString()) }
-                }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    CompactCashMetric("المحصل",cashMoney(sheet.paid),Modifier.weight(1f),MaterialTheme.colorScheme.primary)
-                    CompactCashMetric("على العملاء",cashMoney(sheet.outstandingCustomers),Modifier.weight(1f))
-                    CompactCashMetric("الفواتير",sheet.invoices.size.toString(),Modifier.weight(.65f))
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(sheet.date.toString()+" · "+sheet.agentName,Modifier.weight(1f),style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+                    Text("${sheet.invoices.size} فاتورة",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
                 }
-            }
-            if(remit!=null||history!=null){
-                CashDivider();DetailLine("إجمالي الفواتير",cashMoney(sheet.total));RemittanceMetrics(sheet)
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    if(remit!=null&&sheet.pendingRemittance.signum()>0)Button(onClick=remit,modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("توريد الكشف")}
-                    if(history!=null&&sheet.remittances.isNotEmpty())OutlinedButton(onClick=history,modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("الوصولات")}
+                if(hasRemittance&&stacked)RemittanceBadge(sheet)
+                CashDivider()
+                if(stacked){
+                    Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
+                        if(hasRemittance)DetailLine("إجمالي الفواتير",cashMoney(sheet.total))
+                        DetailLine("المحصل",cashMoney(sheet.paid))
+                        DetailLine("متبقي على العملاء",cashMoney(sheet.outstandingCustomers))
+                    }
+                }else if(hasRemittance&&maxWidth>=320.dp&&fontScale<=1.2f){
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        HomeLedgerMetric("إجمالي الفواتير",cashMoney(sheet.total),Modifier.weight(1f),colors.onSurface,colors.onSurfaceVariant)
+                        HomeLedgerMetric("المحصل",cashMoney(sheet.paid),Modifier.weight(1f),colors.primary,colors.onSurfaceVariant)
+                        HomeLedgerMetric("على العملاء",cashMoney(sheet.outstandingCustomers),Modifier.weight(1f),colors.onSurface,colors.onSurfaceVariant)
+                    }
+                }else{
+                    if(hasRemittance)DetailLine("إجمالي الفواتير",cashMoney(sheet.total))
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        HomeLedgerMetric("المحصل",cashMoney(sheet.paid),Modifier.weight(1f),colors.primary,colors.onSurfaceVariant)
+                        HomeLedgerMetric("على العملاء",cashMoney(sheet.outstandingCustomers),Modifier.weight(1f),colors.onSurface,colors.onSurfaceVariant)
+                    }
                 }
-            }
-            if(print!=null||delete!=null) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
-                if(print!=null)TextButton(onClick={print()}){Text("طباعة / PDF")}
-                if(delete!=null)TextButton(onClick={delete()}){Text("حذف الكشف",color=MaterialTheme.colorScheme.error)}
+                if(hasRemittance){
+                    CashDivider()
+                    val pendingColor=if(sheet.remittanceBalance.signum()!=0)colors.error else colors.primary
+                    if(stacked){
+                        Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
+                            DetailLine("تم التوريد",cashMoney(sheet.remitted))
+                            DetailLine(remitLabel,remitValue)
+                        }
+                    }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        HomeLedgerMetric("تم التوريد",cashMoney(sheet.remitted),Modifier.weight(1f),colors.primary,colors.onSurfaceVariant)
+                        HomeLedgerMetric(remitLabel,remitValue,Modifier.weight(1f),pendingColor,colors.onSurfaceVariant)
+                    }
+                }
+                if(actions.isNotEmpty()){
+                    val columns=when{
+                        stacked->1
+                        actions.size==4&&maxWidth>=350.dp&&fontScale<=1.1f->4
+                        actions.size==3&&maxWidth>=280.dp&&fontScale<=1.2f->3
+                        else->2
+                    }
+                    actions.chunked(columns).forEach{items->
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically){
+                            items.forEach{action->SavedSheetActionButton(action,Modifier.weight(1f))}
+                        }
+                    }
+                }
             }
         }
     }
+}
+private data class SavedSheetAction(val label:String,val onClick:()->Unit,val primary:Boolean=false,val outlined:Boolean=false,val destructive:Boolean=false)
+@Composable private fun SavedSheetActionButton(action:SavedSheetAction,modifier:Modifier){
+    val size=modifier.heightIn(min=44.dp)
+    val padding=PaddingValues(horizontal=4.dp,vertical=4.dp)
+    if(action.primary)Button(onClick=action.onClick,modifier=size,shape=RoundedCornerShape(9.dp),contentPadding=padding){Text(action.label,style=MaterialTheme.typography.labelSmall,textAlign=TextAlign.Center)}
+    else if(action.outlined)OutlinedButton(onClick=action.onClick,modifier=size,shape=RoundedCornerShape(9.dp),contentPadding=padding){Text(action.label,style=MaterialTheme.typography.labelSmall,textAlign=TextAlign.Center)}
+    else TextButton(onClick=action.onClick,modifier=size,contentPadding=padding){Text(action.label,style=MaterialTheme.typography.labelSmall,color=if(action.destructive)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,textAlign=TextAlign.Center)}
 }
 @Composable internal fun CashEmptyState(title:String,body:String,icon:Int=R.drawable.nav_records){
     Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),
