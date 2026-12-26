@@ -28,6 +28,11 @@ class CompanyRemittanceStorageTest {
             val invoice=Invoice(customer=Customer(name="عميل تجريبي"),number="1",amount=BigDecimal("100"),payments=listOf(Payment(amount=BigDecimal("80"),method=PaymentMethod.CASH)))
             val original=CollectionSheet(number="7",agentName="مندوب",agentCode="1",date=LocalDate.now(),invoices=listOf(invoice))
             store.save(original)
+            // A selected receipt must be readable before save; preview never creates a remittance.
+            val preview=decodeRemittancePreview(context,uri)
+            try{assertEquals(120,preview.width);assertEquals(240,preview.height)}
+            finally{preview.recycle()}
+            assertTrue(store.read(original.id).remittances.isEmpty())
             val updated=store.addRemittance(original.id,BigDecimal("50"),uri)
             assertEquals(0,BigDecimal("30").compareTo(updated.pendingRemittance))
             val id=updated.remittances.single().id
