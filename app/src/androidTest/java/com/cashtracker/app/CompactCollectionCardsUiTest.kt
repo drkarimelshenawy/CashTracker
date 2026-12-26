@@ -45,9 +45,8 @@ class CompactCollectionCardsUiTest {
         compose.onNodeWithText("زيادة سداد العملاء").assertIsDisplayed()
         compose.onNodeWithText(cashMoney(BigDecimal("100"))).assertIsDisplayed()
         compose.onNodeWithText("✓ تم التوريد بالكامل").assertIsDisplayed()
-        compose.onNodeWithText("توريد الفاتورة").assertDoesNotExist()
         compose.onNodeWithText("اسحب للتنقل بين الكشوف",substring=true).assertIsDisplayed()
-        compose.onRoot().performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("home-collection-pager").performTouchInput { swipeLeft() }
         compose.waitForIdle()
         compose.onNodeWithText("فاتورة التحصيل الحالية · 18").assertIsDisplayed()
         compose.onNodeWithText("● توريد جزئي").assertIsDisplayed()
@@ -82,6 +81,13 @@ class CompactCollectionCardsUiTest {
         compose.runOnIdle{assertEquals("delete",action)}
         text("كشف 44").performClick()
         compose.runOnIdle{assertEquals("open",action)}
+    }
+
+    @Test fun completedHomePagerHasNoRedundantRemitButton(){
+        val complete=sheet("55","400")
+        compose.setContent{MaterialTheme{CashCurrentCollectionPager(complete,emptyList()) {}}}
+        compose.onNodeWithText("✓ تم التوريد بالكامل").assertIsDisplayed()
+        compose.onNodeWithText("توريد الفاتورة").assertDoesNotExist()
     }
 
     @Test fun completedSavedSheetHasNoRedundantRemitButton(){
