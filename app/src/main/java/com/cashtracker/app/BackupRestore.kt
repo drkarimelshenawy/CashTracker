@@ -14,6 +14,7 @@ object BackupRestore {
         val installed = mutableListOf<File>()
         var previousDraft: ByteArray? = null
         var draftReplaced = false
+        var committed=false
         try {
             val seen = mutableSetOf<String>()
             var total = 0L
@@ -22,7 +23,7 @@ object BackupRestore {
                     val entry = zip.nextEntry ?: break
                     val name = entry.name
                     require(!entry.isDirectory && seen.add(name) && seen.size <= 10000)
-                    require(name in setOf("cashtracker-version.txt","customers.json","active-draft.json") ||
+                    require(name in setOf("cashtracker-version.txt","customers.json","active-draft.json",PermanentDeletion.FILE) ||
                         name.matches(Regex("collections/[A-Za-z0-9-]{1,80}\\.json")) ||
                         name.matches(Regex("receipts/[A-Za-z0-9-]{1,80}/[A-Za-z0-9_.-]{1,180}")) ||
                         name.matches(Regex("invoice-photos/[A-Za-z0-9-]{1,80}/[a-f0-9]{64}\\.(jpg|png|webp)")))
@@ -44,10 +45,11 @@ object BackupRestore {
                 }
             }
             require(File(stage,"cashtracker-version.txt").readText() == "CashTracker backup schema 1")
-            val files = stage.walkTopDown().filter { it.isFile && it.name != "cashtracker-version.txt" }.toList()
-            files.forEach { file ->
+            val originalFiles = stage.walkTopDown().filter { it.isFile && it.name != "cashtracker-version.txt" }.toList()
+            originalFiles.forEach { file ->
                 val name = file.relativeTo(stage).invariantSeparatorsPath
                 when {
+                    name == PermanentDeletion.FILE -> DeletedIds.parse(JSONObject(file.readText()))
                     name.startsWith("collections/") -> require(CollectionStore.decode(JSONObject(file.readText())).id + ".json" == file.name)
                     name == "active-draft.json" -> {
                         val j = JSONObject(file.readText())
@@ -72,6 +74,13 @@ object BackupRestore {
                         for(i in 0 until a.length()) { val j = a.getJSONObject(i); j.getString("id"); j.getString("name"); j.getString("code") }
                     }
                 }
+            }
+            val localDeleted=PermanentDeletion.read(context.filesDir)
+            val merged=localDeleted+PermanentDeletion.read(stage)
+            PermanentDeletion.scrub(stage,merged)
+            val files=stage.walkTopDown().filter{it.isFile&&it.name!="cashtracker-version.txt"&&it.name!=PermanentDeletion.FILE}.toList()
+            files.forEach { file ->
+                val name=file.relativeTo(stage).invariantSeparatorsPath
                 val dest = File(context.filesDir,name)
                 if (name == "active-draft.json" && dest.exists() && !dest.readBytes().contentEquals(file.readBytes())) {
                     val current = JSONObject(dest.readText())
@@ -95,9 +104,15 @@ object BackupRestore {
                     file.inputStream().use { i -> dest.outputStream().use { i.copyTo(it) } }
                 }
             }
+            // Restore can never replace or roll back the deletion identities.
+            PermanentDeletion.persist(context.filesDir,localDeleted+PermanentDeletion.read(stage))
+            committed=true
+            PermanentDeletion.scrub(context.filesDir)
+            PermanentDeletion.scrubArchives(context.filesDir)
             runCatching{CashSyncPrefs.queue(context)}
             return@synchronized installed.size + if (draftReplaced) 1 else 0
         } catch(e: Exception) {
+            if(committed)throw e
             installed.forEach { it.delete() }
             if (draftReplaced) {
                 val atomic = android.util.AtomicFile(File(context.filesDir,"active-draft.json"))

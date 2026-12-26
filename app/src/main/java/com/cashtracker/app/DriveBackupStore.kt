@@ -113,6 +113,34 @@ class DriveBackupStore(private val token: String,
             }
         }
     }
+    /** Permanently delete managed PDF files that predate deletion; manual exports remain user-owned. */
+    internal fun purgeDeletedReports(snapshot:File,stillCurrent:()->Boolean){
+        val valid=mutableMapOf<String,Set<String>>()
+        val deleted=java.util.zip.ZipFile(snapshot).use{zip->
+            val marker=zip.getEntry(PermanentDeletion.FILE)?:return
+            val ids=zip.getInputStream(marker).use{DeletedIds.parse(JSONObject(it.bufferedReader().readText()))}
+            val entries=zip.entries().toList()
+            entries.filter{it.name.startsWith("collections/")&&it.name.endsWith(".json")}.forEach{entry->
+                val bytes=zip.getInputStream(entry).use{it.readBytes()}
+                val sheet=CollectionStore.decode(JSONObject(String(bytes,Charsets.UTF_8)))
+                if(sheet.id in ids.affectedSheets){
+                    val payments=sheet.invoices.flatMap{it.payments}.map{it.id}.toSet()
+                    val paths=entries.map{it.name}.filter{n->n.startsWith("receipts/")&&n.split('/').getOrNull(1) in payments}
+                    valid[sheet.id]=setOf(CashPdfExportPolicy.contentHash(bytes,emptyList(),false),CashPdfExportPolicy.contentHash(bytes,paths,true))
+                }
+            }
+            ids
+        }
+        val q="appProperties has { key='ctKind' and value='${CashPdfExportPolicy.SYNC_KIND}' }"
+        list(q,"id,appProperties").forEach{file->
+            val props=file.getJSONObject("appProperties");val sheet=props.getString("ctSheet")
+            if(sheet in deleted.affectedSheets&&props.getString("ctHash") !in valid[sheet].orEmpty()){
+                val id=file.getString("id");require(id.matches(Regex("[A-Za-z0-9_-]+")))
+                check(stillCurrent());val h=request("$base/files/$id","DELETE")
+                try{val status=h.responseCode;if(status!=404&&status !in 200..299)throw StorageReliability.error(status,"")}finally{h.disconnect()}
+            }
+        }
+    }
     internal fun generatePdfId():String = json(request("$base/files/generateIds?count=1&space=drive"))
         .getJSONArray("ids").getString(0).also{require(it.matches(Regex("[A-Za-z0-9_-]+")))}
     internal fun putSyncedPdf(file:File,name:String,parent:String,sheet:String,sourceHash:String,id:String,update:Boolean):SyncedPdf {

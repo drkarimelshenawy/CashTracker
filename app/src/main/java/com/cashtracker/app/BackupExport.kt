@@ -9,7 +9,8 @@ import java.util.zip.ZipOutputStream
 object BackupExport {
     fun write(context: Context, output: OutputStream) = synchronized(CashDataLock.lock) {
         val root = context.filesDir
-        val sources = listOf("collections","receipts","invoice-photos","customers.json","active-draft.json")
+        PermanentDeletion.scrub(root)
+        val sources = listOf("collections","receipts","invoice-photos","customers.json","active-draft.json",PermanentDeletion.FILE)
         ZipOutputStream(output).use { zip ->
             zip.putNextEntry(ZipEntry("cashtracker-version.txt"))
             zip.write("CashTracker backup schema 1".toByteArray(Charsets.UTF_8))

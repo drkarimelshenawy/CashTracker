@@ -12,8 +12,8 @@ import java.math.BigDecimal
 import java.time.LocalDate
 
 @Composable
-internal fun CashReports(savedIds: List<String>, store: CollectionStore, onOpen:(String)->Unit) {
-    val reads = remember(savedIds) { savedIds.map { runCatching { store.read(it) } } }
+internal fun CashReports(savedIds: List<String>, store: CollectionStore, revision:Long=0L, onOpen:(String)->Unit) {
+    val reads = remember(savedIds,revision) { savedIds.map { runCatching { store.read(it) } } }
     val today = LocalDate.now()
     var period by remember { mutableIntStateOf(0) }
     var from by remember { mutableStateOf(today.withDayOfMonth(1)) }

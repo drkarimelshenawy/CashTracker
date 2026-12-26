@@ -17,6 +17,7 @@ class CollectionStore(private val context: Context) {
         return AtomicFile(File(dir, "$id.json"))
     }
     @Synchronized fun save(sheet: CollectionSheet):Unit = synchronized(CashDataLock.lock) {
+        require(PermanentDeletion.read(context.filesDir).filter(sheet)==sheet) { "Deleted record" }
         val target = file(sheet.id)
         val key=collectionNumberKey(sheet.number)
         val existing=if(sheet.id in ids()) read(sheet.id) else null
@@ -27,14 +28,17 @@ class CollectionStore(private val context: Context) {
         catch (e: Exception) { target.failWrite(stream); throw e }
         runCatching{CashSyncPrefs.queue(context)}
     }
-    @Synchronized fun read(id: String): CollectionSheet = synchronized(CashDataLock.lock){decode(JSONObject(String(file(id).readFully(), Charsets.UTF_8)))}
-    @Synchronized fun ids(): List<String> = dir.listFiles().orEmpty().mapNotNull {
+    @Synchronized fun read(id: String): CollectionSheet = synchronized(CashDataLock.lock){requireNotNull(PermanentDeletion.read(context.filesDir).filter(decode(JSONObject(String(file(id).readFully(), Charsets.UTF_8)))))}
+    @Synchronized fun ids(): List<String> = synchronized(CashDataLock.lock){
+        val removed=PermanentDeletion.read(context.filesDir).sheets
+        dir.listFiles().orEmpty().mapNotNull {
         when {
             it.name.endsWith(".json") -> it.name.removeSuffix(".json")
             it.name.endsWith(".json.bak") -> it.name.removeSuffix(".json.bak")
             else -> null
         }
-    }.distinct().sorted()
+    }.distinct().filterNot{it in removed}.sorted()
+    }
     @Synchronized fun findNumber(number:String):List<CollectionSheet> {
         val key=collectionNumberKey(number)
         return if(key.isBlank()) emptyList() else ids().map{read(it)}.filter{collectionNumberKey(it.number)==key}

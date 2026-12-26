@@ -340,7 +340,7 @@ internal fun cashMoney(value: BigDecimal): String =
         Text(value,style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.Bold,color=ink)
     }
 }
-@Composable internal fun CashSavedSheetCard(sheet:CollectionSheet,print:(()->Unit)?=null,open:()->Unit){
+@Composable internal fun CashSavedSheetCard(sheet:CollectionSheet,print:(()->Unit)?=null,delete:(()->Unit)?=null,open:()->Unit){
     Card(onClick=open,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),
          colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),
          border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
@@ -363,8 +363,9 @@ internal fun cashMoney(value: BigDecimal): String =
                     CompactCashMetric("الفواتير",sheet.invoices.size.toString(),Modifier.weight(.65f))
                 }
             }
-            if(print!=null) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
-                TextButton(onClick={print()}){Text("طباعة / PDF")}
+            if(print!=null||delete!=null) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                if(print!=null)TextButton(onClick={print()}){Text("طباعة / PDF")}
+                if(delete!=null)TextButton(onClick={delete()}){Text("حذف الكشف",color=MaterialTheme.colorScheme.error)}
             }
         }
     }

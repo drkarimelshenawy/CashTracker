@@ -34,7 +34,7 @@ internal object CashSyncCoordinator {
             val heads=history.filter{it.revision !in parentIds}
             if(history.isNotEmpty()&&heads.size!=1)throw CashStorageConflict()
             val head=heads.singleOrNull();val base=CashSyncPrefs.baseline(c,a.uid)
-            if(base!=null&&history.none{it.revision==base.revision&&it.hash==base.hash})throw CashStorageConflict()
+            if(base!=null&&history.none{it.revision==base.revision&&it.hash==base.hash}&&local!=base.hash&&local!=head?.hash)throw CashStorageConflict()
             val action=decide(local,base?.hash,head?.hash,CashSyncArchive.files(c.filesDir).isEmpty())
             val password=CashSyncPrefs.password(c,a.uid)
             // Verify the remote snapshot, even if metadata agrees, before trusting a new baseline.
@@ -49,6 +49,7 @@ internal object CashSyncCoordinator {
                     confirmedPdfSnapshot=zip
                 }
             }
+            var confirmedHead=head
             when(action){
                 Action.CONFLICT->throw CashStorageConflict()
                 Action.PUSH->{
@@ -58,10 +59,27 @@ internal object CashSyncCoordinator {
                     if(drive.revisions().map{it.revision}.toSet()!=history.map{it.revision}.toSet())throw CashStorageConflict()
                     val revision=DriveRecovery.revision(CashSyncPrefs.device(c),local,listOfNotNull(head?.revision))
                     val wire=if(password==null)localFile else File(temp,"encrypted.ctbackup").also{localFile.inputStream().use{i->it.outputStream().use{o->BackupCrypto.encrypt(i,o,password)}}}
-                    val published=drive.publish(wire,revision,parent,local,password!=null)
+                    val deleted=java.util.zip.ZipFile(localFile).use{zip->zip.getEntry(PermanentDeletion.FILE)?.let{entry->
+                        java.security.MessageDigest.getInstance("SHA-256").digest(zip.getInputStream(entry).use{it.readBytes()}).joinToString(""){"%02x".format(it.toInt() and 255)}
+                    }}.orEmpty()
+                    check(synchronized(CashDataLock.lock){CashSyncArchive.hash(c.filesDir)==local})
+                    val published=drive.publish(wire,revision,parent,local,password!=null,deleted)
+                    confirmedHead=published
                     CashSyncPrefs.synced(c,a.uid,published.revision,local)
                 }
                 else->{val r=requireNotNull(head);CashSyncPrefs.synced(c,a.uid,r.revision,r.hash)}
+            }
+            val verified=requireNotNull(confirmedHead)
+            // Do not purge historical files until the new, sanitized snapshot has been uploaded and verified.
+            if(verified.deletionHash.isNotBlank()&&synchronized(CashDataLock.lock){CashSyncArchive.hash(c.filesDir)==verified.hash}){
+                drive.purgeOlderDeletionRevisions(verified)
+                val pdfDrive=DriveBackupStore(DriveAuthorization.token(c,a),checkActive={check(CashSyncPrefs.linked(c)&&GoogleAccountSession.current(c)?.uid==a.uid)})
+                pdfDrive.verifyAccount(a.email)
+                pdfDrive.purgeDeletedReports(confirmedPdfSnapshot){
+                    val now=drive.revisions();val parents=now.map{it.parent}.toSet()
+                    now.filter{it.revision !in parents}.singleOrNull()?.revision==verified.revision
+                        && synchronized(CashDataLock.lock){CashSyncArchive.hash(c.filesDir)==verified.hash}
+                }
             }
             // PDF export is a derived, separately consented operation. It is
             // never attempted for unresolved conflicts or an unverified snapshot.
@@ -71,7 +89,7 @@ internal object CashSyncCoordinator {
                     val current=drive.revisions()
                     val parents=current.map{it.parent}.filter{it.isNotBlank()}.toSet()
                     val heads=current.filter{it.revision !in parents}
-                    heads.size==1&&heads[0].revision==confirmed.revision&&heads[0].hash==confirmed.hash
+                    heads.size==1&&heads[0].revision==confirmed.revision&&heads[0].hash==confirmed.hash&&synchronized(CashDataLock.lock){CashSyncArchive.hash(c.filesDir)==confirmed.hash}
                 }
             }.onFailure{if(CashSyncPrefs.pdfEnabled(c))CashSyncPrefs.pdfState(c,a.uid,"pending")}
         }catch(e:Exception){

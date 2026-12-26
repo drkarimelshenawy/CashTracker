@@ -13,8 +13,8 @@ import java.util.zip.ZipOutputStream
 /** Saved records are synced; the active draft and local representative settings stay local.
  * Snapshots are staged and validated, and every remote apply leaves a recovery copy. */
 internal object CashSyncArchive {
-    private val sources=listOf("collections","receipts","invoice-photos","customers.json")
-    private fun valid(n:String)=n=="customers.json"||n.matches(Regex("collections/[A-Za-z0-9-]{1,80}\\.json"))||n.matches(Regex("(receipts|invoice-photos)/[A-Za-z0-9-]{1,80}/[a-f0-9]{64}\\.(jpg|png|webp|pdf)"))
+    private val sources=listOf("collections","receipts","invoice-photos","customers.json",PermanentDeletion.FILE)
+    private fun valid(n:String)=n==PermanentDeletion.FILE||n=="customers.json"||n.matches(Regex("collections/[A-Za-z0-9-]{1,80}\\.json"))||n.matches(Regex("(receipts|invoice-photos)/[A-Za-z0-9-]{1,80}/[a-f0-9]{64}\\.(jpg|png|webp|pdf)"))
     fun files(root:File):Map<String,File> = sources.flatMap{n->File(root,n).let{f->if(f.exists())f.walkTopDown().filter{it.isFile}.toList()else emptyList()}}.mapNotNull{f->
         val n=f.relativeTo(root).invariantSeparatorsPath
         if(n.endsWith(".tmp"))null else {require(valid(n));require(f.canonicalPath.startsWith(root.canonicalPath+File.separator));n to f}
@@ -30,6 +30,7 @@ internal object CashSyncArchive {
     }
     fun snapshot(c:Context,dest:File):String=synchronized(CashDataLock.lock){
         recover(c)
+        PermanentDeletion.scrub(c.filesDir)
         val fs=files(c.filesDir);require(fs.size<=10000&&fs.values.sumOf{it.length()}<=512L*1024*1024)
         val before=hash(c.filesDir);write(c.filesDir,dest);check(before==hash(c.filesDir));before
     }
@@ -50,17 +51,24 @@ internal object CashSyncArchive {
         require(File(stage,"cashtracker-version.txt").readText()=="CashTracker backup schema 1")
         val sheets=mutableListOf<com.cashtracker.app.domain.CollectionSheet>()
         files(stage).forEach{(n,f)->when{
+            n==PermanentDeletion.FILE->DeletedIds.parse(JSONObject(f.readText()))
             n=="customers.json"->{val a=JSONArray(f.readText());val ids=mutableSetOf<String>();for(i in 0 until a.length()){val j=a.getJSONObject(i);require(ids.add(j.getString("id")));require(j.getString("name").isNotBlank());j.getString("code")}}
             n.startsWith("collections/")->{val s=CollectionStore.decode(JSONObject(f.readText()));require(s.id+".json"==f.name);sheets.add(s)}
             else->{require(f.length()>0&&digest(f)==f.nameWithoutExtension);if(n.startsWith("invoice-photos/")){require(f.extension!="pdf");val o=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true};android.graphics.BitmapFactory.decodeFile(f.path,o);require(o.outWidth>0&&o.outHeight>0)}}
         }}
+        val markers=PermanentDeletion.read(stage)
+        require(sheets.all{markers.filter(it)==it})
+        require(files(stage).keys.none{n->val parts=n.split('/');parts.size>=3&&((parts[0]=="receipts"&&parts[1] in markers.payments)||(parts[0]=="invoice-photos"&&parts[1] in markers.invoices))})
         val numbers=sheets.map{collectionNumberKey(it.number)}.filter{it.isNotBlank()};require(numbers.size==numbers.distinct().size)
     }
     private fun copyAtomic(from:File,to:File){to.parentFile?.mkdirs();val atomic=AtomicFile(to);val out=atomic.startWrite();try{from.inputStream().use{it.copyTo(out)};atomic.finishWrite(out)}catch(e:Exception){atomic.failWrite(out);throw e}}
     private fun replace(root:File,stage:File){
+        val markers=PermanentDeletion.read(root)+PermanentDeletion.read(stage)
         val next=files(stage);val old=files(root)
-        next.forEach{(n,f)->val target=File(root,n);if(!target.exists()||digest(target)!=digest(f))copyAtomic(f,target)}
-        (old.keys-next.keys).forEach{n->check(File(root,n).delete())}
+        next.filterKeys{it!=PermanentDeletion.FILE}.forEach{(n,f)->val target=File(root,n);if(!target.exists()||digest(target)!=digest(f))copyAtomic(f,target)}
+        (old.keys-next.keys-PermanentDeletion.FILE).forEach{n->check(File(root,n).delete())}
+        PermanentDeletion.persist(root,markers)
+        PermanentDeletion.scrub(root,markers)
     }
     fun recover(c:Context)=synchronized(CashDataLock.lock){
         val journal=File(c.filesDir,"ct-sync-rollback");val ready=File(journal,"ready")
@@ -70,17 +78,26 @@ internal object CashSyncArchive {
     }
     fun apply(c:Context,stage:File,expected:String,remoteHash:String)=synchronized(CashDataLock.lock){
         recover(c);require(hash(c.filesDir)==expected);require(hash(stage)==remoteHash)
+        val localDeleted=PermanentDeletion.read(c.filesDir)
+        val remoteDeleted=PermanentDeletion.read(stage)
+        // A stale remote without all known markers must never replace local data.
+        if(localDeleted+remoteDeleted!=remoteDeleted)throw CashStorageConflict()
         // Do not pull a change to the currently open saved sheet; the user can open a new sheet first.
         val draft=DraftStore(c).read()
         if(draft!=null){val n="collections/"+draft.sheet.id+".json";val before=File(c.filesDir,n);val after=File(stage,n)
-            if(before.exists() && (!after.exists()||digest(before)!=digest(after)))throw CashStorageConflict()
+            if(before.exists() && (!after.exists()||digest(before)!=digest(after))){
+                val oldSheet=CollectionStore.decode(JSONObject(before.readText()))
+                val filtered=remoteDeleted.filter(oldSheet)
+                if(filtered==oldSheet || (filtered==null && after.exists()) ||
+                    (filtered!=null && (!after.exists()||filtered!=CollectionStore.decode(JSONObject(after.readText())))))throw CashStorageConflict()
+            }
             if(!before.exists()&&after.exists())throw CashStorageConflict()
         }
         val journal=File(c.filesDir,"ct-sync-rollback");val old=File(journal,"old");check(old.mkdirs())
         files(c.filesDir).forEach{(n,f)->copyAtomic(f,File(old,n))}
         val recovery=File(c.filesDir,"ct-sync-recovery").apply{mkdirs()};val rescue=File(recovery,"before-"+System.currentTimeMillis()+".zip")
         write(old,rescue);File(journal,"ready").writeText("1")
-        try{replace(c.filesDir,stage);check(hash(c.filesDir)==remoteHash);check(File(journal,"ready").delete());journal.deleteRecursively()}
+        try{replace(c.filesDir,stage);if(PermanentDeletion.read(c.filesDir)==remoteDeleted)check(hash(c.filesDir)==remoteHash);check(File(journal,"ready").delete());journal.deleteRecursively();PermanentDeletion.scrubArchives(c.filesDir)}
         catch(e:Exception){recover(c);throw e}
         recovery.listFiles().orEmpty().sortedByDescending{it.lastModified()}.drop(7).forEach{it.delete()}
     }

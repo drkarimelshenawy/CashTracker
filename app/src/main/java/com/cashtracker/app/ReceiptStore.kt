@@ -10,8 +10,10 @@ class ReceiptStore(private val context: Context, private val invoicePhotos:Boole
         require(paymentId.matches(Regex("[a-zA-Z0-9-]{1,80}")))
         return File(context.filesDir, (if(staged)"pending-invoice-photos" else if(invoicePhotos)"invoice-photos" else "receipts")+"/$paymentId").apply { mkdirs() }
     }
-    fun list(paymentId: String): List<File> = directory(paymentId).listFiles().orEmpty().filter { it.isFile && !it.name.endsWith(".tmp") }.sortedBy { it.name }
+    fun list(paymentId: String): List<File> = synchronized(CashDataLock.lock) { if(paymentId in PermanentDeletion.read(context.filesDir).let{if(staged)it.sheets else if(invoicePhotos)it.invoices else it.payments}) emptyList() else directory(paymentId).listFiles().orEmpty().filter { it.isFile && !it.name.endsWith(".tmp") }.sortedBy { it.name } }
     @Synchronized fun add(paymentId: String, uri: Uri): File = synchronized(CashDataLock.lock) {
+        val deleted=PermanentDeletion.read(context.filesDir)
+        require(paymentId !in (if(staged)deleted.sheets else if(invoicePhotos)deleted.invoices else deleted.payments))
         val type = context.contentResolver.getType(uri)
         if(invoicePhotos)require(type in setOf("image/jpeg","image/png","image/webp"))
         val ext = when(type) { "image/jpeg" -> "jpg"; "image/png" -> "png"; "application/pdf" -> "pdf"; "image/webp" -> "webp"; else -> error("Unsupported receipt format") }

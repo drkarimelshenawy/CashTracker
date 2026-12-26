@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CashSyncArchive.recover(this)
+        runCatching{PermanentDeletion.recover(this)}.onFailure{android.widget.Toast.makeText(this,"تعذر استكمال تنظيف نسخ الحذف؛ تحقق من مساحة التخزين",android.widget.Toast.LENGTH_LONG).show()}
         val needsWelcome=CashOnboardingPrefs.enterIfNeeded(this)
         runCatching{CashSyncPrefs.schedule(this)}
         incoming=intent
@@ -150,6 +151,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     var date by remember { mutableStateOf(if(initial?.sheet?.number.isNullOrBlank())initialSaved?.date ?: initial?.sheet?.date ?: LocalDate.now() else initial?.sheet?.date ?: LocalDate.now()) }
     var savedIds by remember { mutableStateOf(store.ids()) }
     val syncRevision by CashSyncCoordinator.changed.collectAsState()
+    var deletionRevision by remember { mutableIntStateOf(0) }
     var accountRevision by remember { mutableIntStateOf(0) }
     val googleAccount=remember(accountRevision){GoogleAccountSession.current(context)}
     var notice by remember { mutableStateOf(if(restored.isFailure) "تعذر استعادة المسودة؛ لن يتم استبدالها تلقائياً" else "") }
@@ -231,18 +233,6 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             }) { Text("حفظ") } }, dismissButton = { TextButton(onClick = { editPayment = null }) { Text("إلغاء") } })
     }
     var pendingDelete by remember { mutableStateOf<Pair<String,String?>?>(null) }
-    pendingDelete?.let { (invoiceId,paymentId) ->
-        AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("تأكيد الحذف") },
-            text = { Text("سيتم حذف السجل من الكشف وإعادة حساب الإجماليات. المرفقات الأصلية ستظل محفوظة محلياً.") },
-            confirmButton = { TextButton(onClick = {
-                val i = invoices.indexOfFirst { it.id == invoiceId }
-                if(i >= 0) {
-                    if(paymentId == null) invoices.removeAt(i)
-                    else invoices[i] = invoices[i].copy(payments = invoices[i].payments.filterNot { it.id == paymentId })
-                }
-                pendingDelete = null
-            }) { Text("حذف") } }, dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("إلغاء") } })
-    }
     var additionalPayment by remember { mutableStateOf<String?>(null) }
     additionalPayment?.let { id ->
         var extraAmount by remember(id) { mutableStateOf("") }
@@ -318,7 +308,16 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     var invoicePhotoPending by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var invoicePhotoCameraPath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var invoicePhotoRevision by remember { mutableIntStateOf(0) }
-    LaunchedEffect(syncRevision){savedIds=store.ids();customers=customerStore.read();receiptRevision++;invoicePhotoRevision++}
+    LaunchedEffect(syncRevision){
+        savedIds=store.ids();customers=customerStore.read();receiptRevision++;invoicePhotoRevision++
+        val marker=PermanentDeletion.read(context.filesDir)
+        val filtered=marker.filter(sheet)
+        if(filtered==null){
+            sheetId=UUID.randomUUID().toString();sheetNumber=store.nextNumber();date=LocalDate.now()
+            invoices.clear();customer="";number="";amount="";paid="";reference="";notes="";error=""
+            agent=defaultAgent;code=defaultCode;method=PaymentMethod.CASH
+        }else if(filtered!=sheet){invoices.clear();invoices.addAll(filtered.invoices)}
+    }
     var pendingInvoicePhotoDelete by remember { mutableStateOf<Triple<String,File,Boolean>?>(null) }
     pendingInvoicePhotoDelete?.let { (invoiceId,file,isPending) ->
         AlertDialog(onDismissRequest={pendingInvoicePhotoDelete=null},title={Text("حذف صورة الفاتورة؟")},
@@ -650,6 +649,60 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         consumeNotice()
     }
     var historyCustomer by remember { mutableStateOf<Customer?>(null) }
+    var deleteSheet by remember { mutableStateOf<CollectionSheet?>(null) }
+    var deleteStep by remember { mutableIntStateOf(1) }
+    var deleting by remember { mutableStateOf(false) }
+    val deletionScope=rememberCoroutineScope()
+    fun finishDeletion(){
+        savedIds=store.ids();deletionRevision++;receiptRevision++;invoicePhotoRevision++
+        previewFile=null;editInvoice=null;editPayment=null;additionalPayment=null
+        printTarget=null;exportSheet=null;showPrintOptions=false;historyCustomer=null
+        notice=if(CashSyncPrefs.linked(context))"تم الحذف محليًا؛ يلزم إكمال المزامنة لتنظيف نسخ Drive" else "تم الحذف النهائي من بيانات التطبيق"
+    }
+    pendingDelete?.let { (invoiceId,paymentId) ->
+        val row=invoices.firstOrNull{it.id==invoiceId}
+        val payment=row?.payments?.firstOrNull{it.id==paymentId}
+        if(row!=null&&(paymentId==null||payment!=null)){
+            AlertDialog(onDismissRequest={if(!deleting)pendingDelete=null},title={Text("تأكيد الحذف النهائي")},
+                text={Text(if(payment!=null)"حذف تحصيل "+cashMoney(payment.amount)+" من فاتورة "+row.number+" نهائيًا مع إيصالاته؟ لا يمكن استعادته."
+                    else "حذف فاتورة "+row.number+" بكل تحصيلاتها ومرفقاتها نهائيًا؟ لا يمكن استعادتها.")},
+                confirmButton={TextButton(enabled=!cloudBusy&&!deleting,onClick={
+                    deleting=true;deletionScope.launch{
+                    val result=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){runCatching{PermanentDeletion.delete(context,sheet,invoiceId,paymentId)}}
+                    val filtered=PermanentDeletion.read(context.filesDir).filter(sheet)
+                    if(filtered!=null&&filtered!=sheet){invoices.clear();invoices.addAll(filtered.invoices);finishDeletion()}
+                    if(result.isFailure)notice="تعذر إكمال تنظيف جميع النسخ؛ سيُعاد التحقق عند فتح التطبيق"
+                    pendingDelete=null;deleting=false
+                    }
+                }){Text(if(deleting)"جارٍ الحذف..." else "حذف نهائي",color=MaterialTheme.colorScheme.error)}},
+                dismissButton={TextButton(enabled=!deleting,onClick={pendingDelete=null}){Text("إلغاء")}})
+        }
+    }
+    deleteSheet?.let { target ->
+        AlertDialog(onDismissRequest={if(!deleting){deleteSheet=null;deleteStep=1}},
+            title={Text(if(deleteStep==1)"حذف كشف الفواتير نهائيًا؟" else "تأكيد أخير للحذف")},
+            text={Text(if(deleteStep==1)"كشف "+target.number+" · "+target.date+"\n"+target.invoices.size+" فاتورة، "+target.invoices.sumOf{it.payments.size}+" تحصيل\nإجمالي التحصيل: "+cashMoney(target.paid)
+                else "سيُحذف الكشف بكل الفواتير والتحصيلات والمرفقات، بلا سلة محذوفات. لا يمكن التراجع."+if(target.id==sheetId)" ستُحذف أيضًا مسودته الحالية." else "")},
+            confirmButton={TextButton(enabled=!cloudBusy&&!deleting,onClick={
+                if(deleteStep==1)deleteStep=2
+                else{
+                    deleting=true;deletionScope.launch{
+                    val result=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){runCatching{PermanentDeletion.delete(context,target)}}
+                    if(target.id in PermanentDeletion.read(context.filesDir).sheets){
+                        if(target.id==sheetId){
+                            sheetId=UUID.randomUUID().toString();sheetNumber=store.nextNumber();date=LocalDate.now()
+                            agent=defaultAgent;code=defaultCode;invoices.clear()
+                            customer="";number="";amount="";paid="";reference="";notes="";error="";method=PaymentMethod.CASH
+                        }
+                        finishDeletion()
+                    }
+                    if(result.isFailure)notice="تعذر إكمال تنظيف جميع النسخ؛ سيُعاد التحقق عند فتح التطبيق"
+                    deleteSheet=null;deleteStep=1;deleting=false
+                    }
+                }
+            }){Text(if(deleting)"جارٍ الحذف..." else if(deleteStep==1)"متابعة" else "حذف نهائي",color=MaterialTheme.colorScheme.error)}},
+            dismissButton={TextButton(enabled=!deleting,onClick={deleteSheet=null;deleteStep=1}){Text("إلغاء")}})
+    }
     fun hasPendingInvoice() = customer.isNotBlank()||number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank()||pendingPhotoStore.list(sheetId).isNotEmpty()
     // Preserve an unchanged historical header; new or edited representative codes must be numeric.
     fun validSheetAgentCode():Boolean = isInvoiceDigits(code) || (code.isNotBlank() && sheetId in savedIds && runCatching{store.read(sheetId).agentCode==code}.getOrDefault(false))
@@ -726,7 +779,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }.onFailure{notice="رقم الكشف موجود بالفعل أو تعذر التحقق منه"}
     }
     if(numberPicker){
-        val result=remember(savedIds,syncRevision){runCatching{store.ids().map{store.read(it)}}}
+        val result=remember(savedIds,syncRevision,deletionRevision){runCatching{store.ids().map{store.read(it)}}}
         val matches=result.getOrDefault(emptyList()).filter{numberChoice.isBlank()||collectionNumberKey(it.number).contains(collectionNumberKey(numberChoice))}.sortedByDescending{it.date}
         val exact=result.getOrDefault(emptyList()).filter{collectionNumberKey(it.number)==collectionNumberKey(numberChoice)&&numberChoice.isNotBlank()}
         AlertDialog(onDismissRequest={numberPicker=false},title={Text("اختيار رقم الكشف")},text={
@@ -897,7 +950,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 SectionTitle("آخر الكشوف",Modifier.weight(1f))
                 TextButton(onClick={section=1}){Text("عرض الكل")}
             }
-            val latest=remember(savedIds,syncRevision){savedIds.map{runCatching{store.read(it)}}}
+            val latest=remember(savedIds,syncRevision,deletionRevision){savedIds.map{runCatching{store.read(it)}}}
             if(latest.any{it.isFailure})Text("تعذر قراءة بعض الكشوف",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
             val recent=latest.mapNotNull{it.getOrNull()}.sortedByDescending{it.date}.take(3)
             if(recent.isEmpty())CashEmptyState("مفيش كشوف محفوظة بعد","سجل أول تحصيل علشان يظهر هنا.")
@@ -906,7 +959,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         if(section == 4) {
             val selected=historyCustomer
             if(selected!=null){
-                val read=remember(savedIds,selected.id,syncRevision){runCatching{savedIds.map{store.read(it)}}}
+                val read=remember(savedIds,selected.id,syncRevision,deletionRevision){runCatching{savedIds.map{store.read(it)}}}
                 if(read.isFailure) Text("تعذر قراءة بعض الكشوف؛ لا يمكن عرض إجمالي موثوق.",color=MaterialTheme.colorScheme.error)
                 else {
                     val rows=read.getOrThrow().flatMap{saved->saved.invoices.filter{it.customer.id==selected.id}.map{saved to it}}.sortedByDescending{it.first.date}
@@ -995,7 +1048,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             CashAboutScreen()
         }
         if(section == 7){
-            CashReports(savedIds,store,onOpen={id->openSavedSheet(id)})
+            CashReports(savedIds,store,revision=syncRevision+deletionRevision,onOpen={id->openSavedSheet(id)})
         }
         if(section == 0) {
         var showSheetAgent by remember(sheetId){mutableStateOf(agent.isBlank()||!validSheetAgentCode())}
@@ -1148,7 +1201,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                     if(invoice.notes.isNotBlank())DetailLine("الملاحظات",invoice.notes)
                     CashDivider()
                     invoice.payments.forEach { p -> Text(p.amount.toPlainString() + " — " + when(p.method) { PaymentMethod.CASH -> "نقدي"; PaymentMethod.FAWRY -> "فوري"; PaymentMethod.OTHER -> "أخرى" } + " " + p.reference) }
-                    invoice.payments.forEach { p -> Row { TextButton(onClick = { editPayment = invoice.id to p }) { Text("تعديل دفعة " + p.amount.toPlainString()) }; TextButton(onClick = { pendingDelete = invoice.id to p.id }) { Text("حذف الدفعة") } } }
+                    invoice.payments.forEach { p -> Row { TextButton(onClick = { editPayment = invoice.id to p }) { Text("تعديل دفعة " + p.amount.toPlainString()) }; TextButton(onClick = { pendingDelete = invoice.id to p.id }) { Text("حذف التحصيل نهائيًا",color=MaterialTheme.colorScheme.error) } } }
                     TextButton(onClick = { additionalPayment = invoice.id }) { Text("إضافة دفعة سداد") }
                     invoice.payments.filter { it.method == PaymentMethod.FAWRY }.forEach { payment ->
                         val receipts = remember(payment.id, receiptRevision) { receiptStore.list(payment.id) }
@@ -1229,14 +1282,14 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             var sheetQuery by remember { mutableStateOf("") }
             OutlinedTextField(sheetQuery,{sheetQuery=it},placeholder={Text("بحث برقم الكشف أو التاريخ أو المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true,
                 leadingIcon={Icon(painterResource(R.drawable.ht_search),null)},shape=RoundedCornerShape(12.dp))
-            val reads=remember(savedIds,syncRevision){savedIds.map{runCatching{store.read(it)}}}
+            val reads=remember(savedIds,syncRevision,deletionRevision){savedIds.map{runCatching{store.read(it)}}}
             if(reads.any{it.isFailure})Text("تعذر قراءة بعض الكشوف",color=MaterialTheme.colorScheme.error)
             val visible=reads.mapNotNull{it.getOrNull()}.filter{saved->sheetQuery.isBlank()||CatalogSearch.normalize(saved.number+" "+saved.date+" "+saved.agentName).contains(CatalogSearch.normalize(sheetQuery.trim()))}.sortedByDescending{it.date}
             SectionTitle("الكشوف المحفوظة ("+visible.size+")")
             if(visible.isEmpty())CashEmptyState(if(savedIds.isEmpty())"لا توجد كشوف محفوظة" else "لا توجد نتائج مطابقة","سجل التحصيل واحفظ الكشف ليظهر هنا.")
             visible.forEach{saved->key(saved.id){
                 val printAction:(()->Unit)?=if(saved.invoices.isNotEmpty()&&saved.agentName.isNotBlank()&&saved.agentCode.isNotBlank()) { {requestPrint(saved)} } else null
-                CashSavedSheetCard(saved, print=printAction){openSavedSheet(saved.id)}
+                CashSavedSheetCard(saved, print=printAction, delete={deleteStep=1;deleteSheet=if(saved.id==sheetId)sheet else saved}){openSavedSheet(saved.id)}
             }}
         }
         }
@@ -1262,6 +1315,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             }
         }
         if(section==0&&!cloudBusy){
+            if(invoices.isNotEmpty()||sheetId in savedIds)TextButton(onClick={deleteStep=1;deleteSheet=sheet},modifier=Modifier.fillMaxWidth()){Text("حذف الكشف نهائيًا",color=MaterialTheme.colorScheme.error)}
             Surface(color=MaterialTheme.colorScheme.surface,shadowElevation=3.dp){
                 Row(Modifier.fillMaxWidth().padding(10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
                     Button(onClick={saveCurrentSheet()},modifier=Modifier.weight(1.4f).heightIn(min=44.dp),shape=RoundedCornerShape(10.dp)){Text("حفظ وإنهاء")}
