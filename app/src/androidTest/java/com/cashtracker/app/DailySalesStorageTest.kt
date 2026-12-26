@@ -88,10 +88,11 @@ class DailySalesStorageTest {
                 image.recycle()
             }}
         }
-        // The runner may uninstall the tested APK after instrumentation.
-        // Copy ONLY this generated fictitious sample to shell-owned temp space.
-        val pipe=InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommandRw("cat > /data/local/tmp/ct-sales-preview.pdf")
-        android.os.ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use{out->pdf.inputStream().use{it.copyTo(out)}}
-        android.os.ParcelFileDescriptor.AutoCloseInputStream(pipe[0]).use{it.readBytes()}
+        // Test-only, synthetic document: retain the compressed sample in bounded
+        // logcat chunks, independent of APK cleanup or emulator filesystem copies.
+        val zipped=ByteArrayOutputStream().also{out->java.util.zip.GZIPOutputStream(out).use{gz->pdf.inputStream().use{it.copyTo(gz)}}}.toByteArray()
+        val chunks=android.util.Base64.encodeToString(zipped,android.util.Base64.NO_WRAP).chunked(2500)
+        chunks.forEachIndexed{i,chunk->android.util.Log.i("CT_SALES_PREVIEW","CT_PDF "+i+"/"+chunks.size+" "+chunk)}
+
     }
 }
