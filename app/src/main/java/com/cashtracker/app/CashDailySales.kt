@@ -4,6 +4,8 @@ import android.app.DatePickerDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -32,6 +34,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
 import java.time.LocalDate
 import java.util.UUID
 import com.cashtracker.app.DailySalesPolicy.Category
@@ -125,12 +131,27 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
     })
     val products=catalogResult.getOrNull().orEmpty()
     val report=reportResult.getOrNull()
-    Column(Modifier.fillMaxSize().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+    val numberResult=remember(context,syncRevision,catalogResult){runCatching{store.productNumbers()}}
+    val numbers=numberResult.getOrDefault(emptyMap())
+    fun number(p:Product)=numbers[p.id]?:DailySalesPolicy.companyNumber(p.id)
+    val queryNumber=DailySalesPolicy.parseProductNumber(query)
+    val shownProducts=if(tab==0)report?.rows.orEmpty().map{it.product}else products
+    val exactNumber=queryNumber!=null&&shownProducts.any{number(it)==queryNumber}
+    fun matches(p:Product)=if(exactNumber)number(p)==queryNumber else CatalogSearch.normalize(p.name).contains(CatalogSearch.normalize(query))
+    Column(Modifier.fillMaxSize().padding(horizontal=10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+        Row(Modifier.fillMaxWidth().heightIn(min=40.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
             listOf("كشف اليوم","دليل الأصناف","سجل المبيعات").forEachIndexed{i,t->
-                if(tab==i)Button(onClick={},modifier=Modifier.weight(1f).heightIn(min=44.dp),contentPadding=PaddingValues(horizontal=3.dp)){Text(t,style=MaterialTheme.typography.labelMedium,maxLines=1)}
-                else OutlinedButton(onClick={focus.clearFocus();expanded=null;tab=i;query="";group=null},modifier=Modifier.weight(1f).heightIn(min=44.dp),contentPadding=PaddingValues(horizontal=3.dp)){Text(t,style=MaterialTheme.typography.labelMedium,maxLines=1)}
+                Column(Modifier.weight(1f).clickable(role=Role.Tab){focus.clearFocus();expanded=null;tab=i;query="";group=null},horizontalAlignment=Alignment.CenterHorizontally){
+                    Box(Modifier.fillMaxWidth().height(38.dp),contentAlignment=Alignment.Center){
+                        Text(t,style=MaterialTheme.typography.labelMedium.copy(fontSize=13.sp),color=if(tab==i)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,fontWeight=if(tab==i)FontWeight.Bold else FontWeight.Normal,maxLines=1)
+                    }
+                    Box(Modifier.fillMaxWidth().height(2.dp).background(if(tab==i)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant))
+                }
             }
+        }
+        if(numberResult.isFailure){
+            Text("تعذر قراءة أرقام الأصناف؛ لم يتم استبدال البيانات.",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+            return@Column
         }
         if(catalogResult.isFailure){
             Text("تعذر قراءة دليل الأصناف؛ لن يتم استبداله تلقائيًا.",color=MaterialTheme.colorScheme.error)
@@ -145,17 +166,14 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
             return@Column
         }
         if(tab==0&&report!=null){
-            Surface(color=MaterialTheme.colorScheme.primary,shape=RoundedCornerShape(14.dp)){
-                Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        Text("كشف ${report.date}",color=MaterialTheme.colorScheme.onPrimary,modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                        OutlinedButton(onClick={
-                            DatePickerDialog(context,{_,y,m,d->openDate(LocalDate.of(y,m+1,d))},report.date.year,report.date.monthValue-1,report.date.dayOfMonth).show()
-                        },border=BorderStroke(1.dp,MaterialTheme.colorScheme.onPrimary.copy(alpha=.7f)),contentPadding=PaddingValues(horizontal=10.dp)){Text("التاريخ",color=MaterialTheme.colorScheme.onPrimary)}
-                    }
-                    Text("${report.soldCount} من ${report.rows.size} صنفًا مباعًا",color=MaterialTheme.colorScheme.onPrimary,style=MaterialTheme.typography.headlineSmall)
-                    Text("المندوب: ${report.agentName} • حفظ تلقائي",color=MaterialTheme.colorScheme.onPrimary.copy(alpha=.85f),style=MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth().heightIn(min=38.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                Surface(onClick={
+                    DatePickerDialog(context,{_,y,m,d->openDate(LocalDate.of(y,m+1,d))},report.date.year,report.date.monthValue-1,report.date.dayOfMonth).show()
+                },shape=RoundedCornerShape(7.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),color=MaterialTheme.colorScheme.surface){
+                    Text(report.date.format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy")),Modifier.padding(horizontal=8.dp,vertical=4.dp),style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
                 }
+                Text("${report.soldCount}/${report.rows.size} مباع",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary,maxLines=1)
+                Text("حفظ تلقائي ✓",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary,maxLines=1)
             }
         }
         if(tab==0||tab==1){
@@ -166,17 +184,29 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
                 }
                 TextButton(onClick={templateConfirm=true},modifier=Modifier.fillMaxWidth()){Text("إضافة قائمة الشركة الجاهزة (86 صنفًا)")}
             }
-            OutlinedTextField(query,{query=it;expanded=null},singleLine=true,placeholder={Text("بحث باسم الصنف أو الوزن")},modifier=Modifier.fillMaxWidth(),leadingIcon={Icon(painterResource(R.drawable.ht_search),null)})
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                FilterChip(selected=group==null,onClick={group=null;expanded=null},label={Text("الكل")})
-                Category.values().forEach{cat->FilterChip(selected=group==cat,onClick={group=cat;expanded=null},label={Text(cat.label)})}
+            val colors=MaterialTheme.colorScheme
+            Row(Modifier.fillMaxWidth().heightIn(min=40.dp).background(colors.surface,RoundedCornerShape(8.dp)).border(1.dp,colors.outlineVariant,RoundedCornerShape(8.dp)).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                Icon(painterResource(R.drawable.ht_search),null,Modifier.size(20.dp),tint=colors.onSurfaceVariant)
+                BasicTextField(query,{query=it;expanded=null},singleLine=true,modifier=Modifier.weight(1f).testTag("sales-search"),textStyle=MaterialTheme.typography.bodyMedium.copy(color=colors.onSurface),
+                    keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={focus.clearFocus()}),
+                    decorationBox={inner->Box{if(query.isEmpty())Text("بحث بالرقم أو اسم الصنف أو الوزن",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant);inner()}})
+                if(query.isNotEmpty())Text("×",Modifier.clickable(role=Role.Button){query="";expanded=null}.padding(6.dp),color=colors.onSurfaceVariant)
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                SalesFilter("الكل",group==null){group=null;expanded=null}
+                Category.values().forEach{cat->SalesFilter(if(cat==Category.LARGE_SACKS)"شكاير" else cat.label,group==cat){group=cat;expanded=null}}
             }
         }
         if(tab==0&&report!=null){
-            val visible=report.rows.filter{row->(group==null||row.product.category==group)&&CatalogSearch.normalize(row.product.name).contains(CatalogSearch.normalize(query))&&(!soldOnly||row.quarters>0)}
+            val visible=report.rows.filter{row->(group==null||row.product.category==group)&&matches(row.product)&&(!soldOnly||row.quarters>0)}
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text("الأصناف (${visible.size})",modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                Checkbox(soldOnly,{soldOnly=it;expanded=null});Text("المباع فقط",style=MaterialTheme.typography.labelSmall)
+                Text("الأصناف (${visible.size})",modifier=Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+                Row(Modifier.clickable{soldOnly=!soldOnly;expanded=null}.heightIn(min=32.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                    Box(Modifier.size(18.dp).background(if(soldOnly)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,RoundedCornerShape(3.dp)).border(1.dp,MaterialTheme.colorScheme.outline,RoundedCornerShape(3.dp)),contentAlignment=Alignment.Center){
+                        if(soldOnly)Text("✓",color=MaterialTheme.colorScheme.onPrimary,style=MaterialTheme.typography.labelSmall)
+                    }
+                    Text("المباع فقط",style=MaterialTheme.typography.labelSmall)
+                }
             }
             if(report.rows.isEmpty()){
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
@@ -184,26 +214,28 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
                     Button(onClick={templateConfirm=true}){Text("إضافة قائمة الشركة (86 صنفًا)")}
                     TextButton(onClick={tab=1}){Text("إدارة الأصناف")}
                 }
-            }else LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            }else LazyColumn(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surface),verticalArrangement=Arrangement.spacedBy(0.dp)){
                 items(visible,key={it.product.id}){row->
-                    SalesQuantityRow(row,expanded==row.product.id,onOpen={expanded=row.product.id},onClose={expanded=null},onChange={changeQuantity(row.product.id,it)})
+                    SalesQuantityRow(row,expanded==row.product.id,onOpen={expanded=row.product.id},onClose={expanded=null},onChange={changeQuantity(row.product.id,it)},productNumber=number(row.product))
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(bottom=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Button(onClick={focus.clearFocus();expanded=null;val r=reportResult.getOrNull()?:return@Button;if(updateReport(r))notify("تم حفظ كشف المبيعات")},modifier=Modifier.weight(1f),enabled=report.rows.isNotEmpty()){Text("حفظ الكشف")}
-                OutlinedButton(onClick={focus.clearFocus();reportResult.getOrNull()?.let{print(it)}},modifier=Modifier.weight(1f),enabled=report.rows.isNotEmpty()){Text("طباعة / PDF")}
+            Row(Modifier.fillMaxWidth().padding(vertical=2.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                Button(onClick={focus.clearFocus();expanded=null;val r=reportResult.getOrNull()?:return@Button;if(updateReport(r))notify("تم حفظ كشف المبيعات")},modifier=Modifier.weight(1.2f).heightIn(min=42.dp),shape=RoundedCornerShape(9.dp),contentPadding=PaddingValues(horizontal=5.dp,vertical=4.dp),enabled=report.rows.isNotEmpty()){Text("حفظ الكشف")}
+                OutlinedButton(onClick={focus.clearFocus();reportResult.getOrNull()?.let{print(it)}},modifier=Modifier.weight(1f).heightIn(min=42.dp),shape=RoundedCornerShape(9.dp),contentPadding=PaddingValues(horizontal=5.dp,vertical=4.dp),enabled=report.rows.isNotEmpty()){Text("طباعة / PDF")}
             }
         }else if(tab==1){
-            val visible=products.filter{(group==null||it.category==group)&&CatalogSearch.normalize(it.name).contains(CatalogSearch.normalize(query))}
-            Text("الأصناف (${visible.size})",style=MaterialTheme.typography.titleMedium)
-            LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                items(visible,key={it.id}){p->OutlinedCard(Modifier.fillMaxWidth()){
-                    Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){
+            val visible=products.filter{(group==null||it.category==group)&&matches(it)}
+            Text("الأصناف (${visible.size})",style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+            LazyColumn(Modifier.weight(1f).background(MaterialTheme.colorScheme.surface)){
+                items(visible,key={it.id}){p->
+                    Row(Modifier.fillMaxWidth().padding(vertical=3.dp,horizontal=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                        SalesNumber(number(p))
                         Column(Modifier.weight(1f)){Text(p.name,style=MaterialTheme.typography.titleSmall);Text(p.category.label+"، "+p.unit().label,style=MaterialTheme.typography.bodySmall)}
-                        TextButton(onClick={editProduct=p},contentPadding=PaddingValues(horizontal=6.dp)){Text("تعديل")}
-                        TextButton(onClick={removeProduct=p},contentPadding=PaddingValues(horizontal=6.dp)){Text("حذف",color=MaterialTheme.colorScheme.error)}
+                        TextButton(onClick={editProduct=p},contentPadding=PaddingValues(horizontal=4.dp)){Text("تعديل",style=MaterialTheme.typography.labelSmall)}
+                        TextButton(onClick={removeProduct=p},contentPadding=PaddingValues(horizontal=4.dp)){Text("حذف",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.error)}
                     }
-                }}
+                    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                }
             }
         }else{
             val all=reportList.getOrNull().orEmpty()
@@ -241,59 +273,85 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
 }
 
 @Composable
-internal fun SalesQuantityRow(row:SalesReportRow,expanded:Boolean,onOpen:()->Unit,onClose:()->Unit,onChange:(Int)->Boolean) {
+private fun SalesFilter(label:String,selected:Boolean,onClick:()->Unit){
+    val colors=MaterialTheme.colorScheme
+    val shape=RoundedCornerShape(7.dp)
+    Box(Modifier.heightIn(min=34.dp).background(if(selected)colors.primaryContainer else colors.surface,shape).border(1.dp,if(selected)colors.primary.copy(alpha=.3f) else colors.outlineVariant,shape).clickable(role=Role.Button,onClick=onClick).padding(horizontal=8.dp,vertical=3.dp),contentAlignment=Alignment.Center){
+        Text(label,style=MaterialTheme.typography.labelSmall,color=if(selected)colors.onPrimaryContainer else colors.onSurfaceVariant,maxLines=1)
+    }
+}
+@Composable
+private fun SalesNumber(number:Int?){
+    Text(number?.toString()?:"—",Modifier.widthIn(min=22.dp,max=40.dp).testTag("sales-number-${number?:0}"),style=MaterialTheme.typography.labelSmall.copy(fontSize=11.sp),color=MaterialTheme.colorScheme.onSurfaceVariant,textAlign=TextAlign.Center,maxLines=1)
+}
+internal fun mixedSalesQuantity(q:Int):String{
+    val whole=DailySalesPolicy.whole(q)
+    val part=DailySalesPolicy.fraction(q)
+    val glyph=listOf("","¼","½","¾")[part]
+    return if(part==0)whole.toString() else if(whole==0)glyph else "$whole $glyph"
+}
+@Composable
+internal fun SalesQuantityRow(row:SalesReportRow,expanded:Boolean,onOpen:()->Unit,onClose:()->Unit,onChange:(Int)->Boolean,productNumber:Int?=DailySalesPolicy.companyNumber(row.product.id)) {
     val p=row.product
     val q=row.quarters
-    val shape=RoundedCornerShape(10.dp)
+    val shape=RoundedCornerShape(7.dp)
     val focus=LocalFocusManager.current
     val requester=remember{FocusRequester()}
     var editing by remember(p.id,expanded){mutableStateOf(TextFieldValue(DailySalesPolicy.whole(q).toString(),TextRange(0,DailySalesPolicy.whole(q).toString().length)))}
     val colors=MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth(),shape=shape,color=if(expanded)colors.primaryContainer.copy(alpha=.45f)else colors.surface,border=BorderStroke(1.dp,colors.outlineVariant)){
-        Column(Modifier.padding(8.dp)){
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
-                Column(Modifier.weight(1f)){Text(p.name,style=MaterialTheme.typography.titleSmall);Text(p.unit().label,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)}
-                CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr){
-                    Row(horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically){
-                        OutlinedButton(onClick={
-                            val next=DailySalesPolicy.changeWhole(p.category,q,-1)
-                            if(onChange(next)&&expanded)editing=TextFieldValue(DailySalesPolicy.whole(next).toString())
-                        },enabled=DailySalesPolicy.whole(q)>0,modifier=Modifier.size(39.dp,43.dp),contentPadding=PaddingValues(0.dp)){Text("−")}
-                        if(expanded){
-                            Box(Modifier.width(60.dp).height(43.dp).background(colors.surface,shape).border(2.dp,colors.primary,shape),contentAlignment=Alignment.Center){
-                                BasicTextField(editing,{value->
-                                    if(value.text.isEmpty()){if(onChange(DailySalesPolicy.quantity(p.category,0,DailySalesPolicy.fraction(q))))editing=value}
-                                    else DailySalesPolicy.parseWhole(value.text)?.let{whole->
-                                        val next=runCatching{DailySalesPolicy.quantity(p.category,whole,DailySalesPolicy.fraction(q))}.getOrNull()
-                                        if(next!=null&&onChange(next))editing=value
-                                    }
-                                },singleLine=true,textStyle=MaterialTheme.typography.titleMedium.copy(textAlign=TextAlign.Center,color=colors.onSurface),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number,imeAction=ImeAction.Done),
-                                    keyboardActions=KeyboardActions(onDone={focus.clearFocus();onClose()}),
-                                    modifier=Modifier.fillMaxWidth().focusRequester(requester).onFocusChanged{state->if(!state.isFocused&&editing.text.isEmpty())editing=TextFieldValue(DailySalesPolicy.whole(q).toString())}.testTag("sales-whole-${p.id}"))
-                            }
-                            LaunchedEffect(p.id){requester.requestFocus()}
-                        }else OutlinedButton(onClick=onOpen,modifier=Modifier.width(60.dp).height(43.dp).testTag("sales-quantity-${p.id}"),contentPadding=PaddingValues(0.dp),colors=ButtonDefaults.outlinedButtonColors(containerColor=if(q>0)colors.primaryContainer else colors.surface)){Text(DailySalesPolicy.decimal(q),color=colors.primary,style=MaterialTheme.typography.titleMedium)}
-                        Button(onClick={
-                            val next=DailySalesPolicy.changeWhole(p.category,q,1)
-                            if(onChange(next)&&expanded)editing=TextFieldValue(DailySalesPolicy.whole(next).toString())
-                        },enabled=q<=DailySalesPolicy.MAX_QUARTERS-4,modifier=Modifier.size(39.dp,43.dp),contentPadding=PaddingValues(0.dp)){Text("+")}
+    Column(Modifier.fillMaxWidth().background(if(expanded)colors.primaryContainer.copy(alpha=.28f)else colors.surface)){
+        Row(Modifier.fillMaxWidth().heightIn(min=51.dp).padding(horizontal=2.dp,vertical=3.dp),horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically){
+            SalesNumber(productNumber)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(0.dp)){
+                Text(p.name,style=MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=19.sp),fontWeight=FontWeight.SemiBold)
+                Text(p.unit().label,style=MaterialTheme.typography.labelSmall.copy(fontSize=11.sp,lineHeight=13.sp),color=colors.onSurfaceVariant)
+            }
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr){
+                Row(horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.CenterVertically){
+                    Box(Modifier.size(36.dp,40.dp).background(colors.surfaceVariant,shape).clickable(enabled=DailySalesPolicy.whole(q)>0,role=Role.Button){
+                        val next=DailySalesPolicy.changeWhole(p.category,q,-1)
+                        if(onChange(next)&&expanded)editing=TextFieldValue(DailySalesPolicy.whole(next).toString())
+                    },contentAlignment=Alignment.Center){Text("−",style=MaterialTheme.typography.titleLarge,color=colors.onSurfaceVariant.copy(alpha=if(DailySalesPolicy.whole(q)>0)1f else .4f))}
+                    if(expanded){
+                        Row(Modifier.width(53.dp).height(40.dp).background(colors.surface,shape).border(2.dp,colors.primary,shape).padding(horizontal=3.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+                            BasicTextField(editing,{value->
+                                if(value.text.isEmpty()){if(onChange(DailySalesPolicy.quantity(p.category,0,DailySalesPolicy.fraction(q))))editing=value}
+                                else DailySalesPolicy.parseWhole(value.text)?.let{whole->
+                                    val next=runCatching{DailySalesPolicy.quantity(p.category,whole,DailySalesPolicy.fraction(q))}.getOrNull()
+                                    if(next!=null&&onChange(next))editing=value
+                                }
+                            },singleLine=true,textStyle=MaterialTheme.typography.titleSmall.copy(textAlign=TextAlign.Center,color=colors.onSurface,fontSize=14.sp),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number,imeAction=ImeAction.Done),
+                                keyboardActions=KeyboardActions(onDone={focus.clearFocus();onClose()}),
+                                modifier=Modifier.weight(1f).focusRequester(requester).onFocusChanged{state->if(!state.isFocused&&editing.text.isEmpty())editing=TextFieldValue(DailySalesPolicy.whole(q).toString())}.testTag("sales-whole-${p.id}"))
+                            if(DailySalesPolicy.fraction(q)!=0)Text(listOf("","¼","½","¾")[DailySalesPolicy.fraction(q)],style=MaterialTheme.typography.labelSmall,color=colors.primary)
+                        }
+                        // The fraction strip opens without stealing screen height. The integer field
+                        // takes keyboard focus only when the user actually taps/types into it.
+                    }else Box(Modifier.width(53.dp).height(40.dp).background(if(q>0)colors.primaryContainer else colors.surface,shape).border(1.dp,colors.outlineVariant,shape).clickable(role=Role.Button,onClick=onOpen).testTag("sales-quantity-${p.id}"),contentAlignment=Alignment.Center){
+                        Text(mixedSalesQuantity(q),color=if(q>0)colors.primary else colors.onSurfaceVariant,style=MaterialTheme.typography.titleSmall.copy(fontSize=15.sp),fontWeight=FontWeight.Bold,maxLines=1)
                     }
+                    Box(Modifier.size(36.dp,40.dp).background(colors.primaryContainer,shape).clickable(enabled=q<=DailySalesPolicy.MAX_QUARTERS-4,role=Role.Button){
+                        val next=DailySalesPolicy.changeWhole(p.category,q,1)
+                        if(onChange(next)&&expanded)editing=TextFieldValue(DailySalesPolicy.whole(next).toString())
+                    },contentAlignment=Alignment.Center){Text("+",style=MaterialTheme.typography.titleLarge,color=colors.primary,fontWeight=FontWeight.Bold)}
                 }
             }
-            if(expanded&&p.allowsFractions()){
-                Row(Modifier.fillMaxWidth().padding(top=4.dp),verticalAlignment=Alignment.CenterVertically){
-                    Text("اختر الكسر",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
-                    Text(DailySalesPolicy.spoken(p,q)+" ("+DailySalesPolicy.decimal(q)+")",style=MaterialTheme.typography.labelSmall,color=colors.primary)
-                }
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                    listOf("بدون كسر","¼ ربع","½ نصف","¾ ثلاثة أرباع").forEachIndexed{i,t->
-                        val click:()->Unit={val next=DailySalesPolicy.quantity(p.category,DailySalesPolicy.whole(q),i);if(onChange(next)){focus.clearFocus();onClose()}}
-                        if(DailySalesPolicy.fraction(q)==i)Button(onClick=click,modifier=Modifier.weight(1f).heightIn(min=40.dp).testTag("sales-fraction-${p.id}-$i"),contentPadding=PaddingValues(2.dp)){Text(t,style=MaterialTheme.typography.labelSmall,textAlign=TextAlign.Center)}
-                        else OutlinedButton(onClick=click,modifier=Modifier.weight(1f).heightIn(min=40.dp).testTag("sales-fraction-${p.id}-$i"),contentPadding=PaddingValues(2.dp)){Text(t,style=MaterialTheme.typography.labelSmall,textAlign=TextAlign.Center)}
+        }
+        if(expanded&&p.allowsFractions()){
+            Row(Modifier.fillMaxWidth().padding(horizontal=3.dp,vertical=3.dp),horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically){
+                Text("الكسر",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+                listOf("0","¼","½","¾").forEachIndexed{i,t->
+                    val selected=DailySalesPolicy.fraction(q)==i
+                    Box(Modifier.weight(1f).height(36.dp).background(if(selected)colors.primaryContainer else colors.surface,shape).border(1.dp,if(selected)colors.primary else colors.outlineVariant,shape).clickable(role=Role.Button){
+                        val next=DailySalesPolicy.quantity(p.category,DailySalesPolicy.whole(q),i)
+                        if(onChange(next)){focus.clearFocus();onClose()}
+                    }.testTag("sales-fraction-${p.id}-$i"),contentAlignment=Alignment.Center){
+                        Text(t,style=MaterialTheme.typography.titleSmall,color=if(selected)colors.primary else colors.onSurfaceVariant,fontWeight=FontWeight.Bold)
                     }
                 }
             }
         }
+        HorizontalDivider(color=colors.outlineVariant.copy(alpha=.7f))
     }
 }
 
@@ -326,7 +384,7 @@ internal fun CashDailySalesHomeCard(agentName:String,agentCode:String,syncRevisi
     val state=remember(context,agentName,agentCode,syncRevision,today){runCatching{
         val store=DailySalesStore(context)
         val products=store.catalog()
-        if(products.isEmpty())"ابدأ بإضافة قائمة الأصناف"
+        if(products.isEmpty())"فتح كشف المبيعات اليومية"
         else if(agentName.isBlank()||agentCode.isBlank())"أكمل بيانات المندوب"
         else {
             val report=store.open(agentName,agentCode,today)
