@@ -5,6 +5,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import kotlinx.coroutines.launch
@@ -44,6 +48,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
 import com.cashtracker.app.domain.*
 import java.math.BigDecimal
@@ -1092,7 +1101,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     val subpage=when(section){
         0->"كشف تحصيل نقدية" to ""
         2->"النسخ الاحتياطي" to "حماية واستعادة بيانات التحصيل"
-        4->historyCustomer?.let{it.name to "سجل العميل في الكشوف المحفوظة"}
+        4->historyCustomer?.let{it.name to "سجل العميل في الكشوف المحفوظة"}?:("العملاء" to "دليل العملاء المسجلين")
         6->"حول التطبيق" to ""
         8->"بيانات المندوب" to "تُستخدم تلقائيًا عند فتح كشف جديد"
         9->"التحديثات" to "إدارة إصدارات CashTracker"
@@ -1105,9 +1114,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     val keyboardVisible=WindowInsets.ime.getBottom(LocalDensity.current)>0
     val showAddFab=!cloudBusy&&!keyboardVisible&&section in listOf(0,1,3,4,5,7)&&historyCustomer==null
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-        CompactCashHeader((if(section==0)agent else defaultAgent).ifBlank { googleAccount?.let{it.name.ifBlank{it.email}} ?: "الحساب" }, toggleAppearance, {if(!cloudBusy)section=11})
+        if(section==13||section==1)CashWorkspaceHeader(if(section==13)"المبيعات اليومية" else "الكشوف",::goBack,!cloudBusy)
+        else CompactCashHeader((if(section==0)agent else defaultAgent).ifBlank { googleAccount?.let{it.name.ifBlank{it.email}} ?: "الحساب" }, toggleAppearance, {if(!cloudBusy)section=11})
         if(section==3)CashBulletinBanner(foreground)
-        if(subpage!=null&&CashNavigationPolicy.isSubpage(section,historyCustomer!=null))CashSubpageHeader(subpage.first,subpage.second,::goBack,!cloudBusy)
+        if(subpage!=null&&section!=13&&CashNavigationPolicy.isSubpage(section,historyCustomer!=null))CashSubpageHeader(subpage.first,subpage.second,::goBack,!cloudBusy)
         if(cloudBusy&&drivePdfRequest!=null){
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text("جارٍ حفظ PDF على Google Drive…",modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),style=MaterialTheme.typography.bodySmall)
@@ -1116,16 +1126,20 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         var postUpdateShowing by remember{mutableStateOf(false)}
         CashPostUpdatePopup(eligible=foreground&&section==3&&!cloudBusy&&!showPrintPicker&&!showPrintOptions&&remitTarget==null&&remitHistory==null&&!keyboardVisible&&!updateSession.visible&&incoming==null,onVisibility={postUpdateShowing=it})
         CashNoticePopup(
-            eligible=!postUpdateShowing&&foreground&&section in listOf(1,3,4,5,7)&&historyCustomer==null&&!cloudBusy&&!keyboardVisible&&!showPrintPicker&&!showPrintOptions&&remitTarget==null&&remitHistory==null&&!updateSession.visible&&incoming==null,
+            eligible=!postUpdateShowing&&foreground&&section in listOf(1,3,4,5,7,13)&&historyCustomer==null&&!cloudBusy&&!keyboardVisible&&!showPrintPicker&&!showPrintOptions&&remitTarget==null&&remitHistory==null&&!updateSession.visible&&incoming==null,
             onOpenInbox={section=10},
             onOpenUpdate={code->section=9;updateSession.check(true,code)}
         )
         if(section==13){
             CashDailySalesScreen(defaultAgent,defaultCode,syncRevision,{notice=it})
+            if(notice.isNotBlank()){
+                Snackbar(Modifier.align(Alignment.BottomCenter).padding(start=10.dp,end=10.dp,bottom=54.dp),action={TextButton(onClick={notice=""}){Text("إغلاق")}}){Text(notice)}
+                LaunchedEffect(notice){val old=notice;kotlinx.coroutines.delay(4500L);if(notice==old)notice=""}
+            }
         }else key(section) {
         val contentScroll=rememberScrollState()
         val contentScope=rememberCoroutineScope()
-        Column(Modifier.fillMaxSize().verticalScroll(contentScroll).wrapContentWidth(Alignment.CenterHorizontally).widthIn(max=760.dp).fillMaxWidth().padding(start=16.dp,end=16.dp,top=12.dp,bottom=if(showAddFab)84.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(contentScroll).wrapContentWidth(Alignment.CenterHorizontally).widthIn(max=760.dp).fillMaxWidth().padding(start=if(section==1)10.dp else 16.dp,end=if(section==1)10.dp else 16.dp,top=if(section==1)4.dp else 12.dp,bottom=if(showAddFab)84.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if(section==1)4.dp else 8.dp)) {
         if(section == 3) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Column(Modifier.weight(1f)){
@@ -1137,7 +1151,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             val pagerSheets=remember(savedIds,syncRevision,deletionRevision,remittanceRevision){savedIds.mapNotNull{runCatching{store.read(it)}.getOrNull()}}
             CashCurrentCollectionPager(sheet,pagerSheets,::openRemittance)
             CashHomeActions(onAdd={openCollectionEntry()},onPrint={showPrintPicker=true})
-            CashDailySalesHomeCard(defaultAgent,defaultCode,syncRevision,enabled=!cloudBusy,onOpen={section=13})
+            CashDailySalesHomeCard(defaultAgent,defaultCode,syncRevision,enabled=!cloudBusy,onOpen={notice="";section=13})
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 SectionTitle("آخر الكشوف",Modifier.weight(1f))
                 TextButton(onClick={section=1}){Text("عرض الكل")}
@@ -1163,7 +1177,6 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 }
                 Button(onClick={if(customer.isNotBlank() && customer!=selected.name && (number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank())) { notice="أكمل الفاتورة الحالية أولاً" } else { customer=selected.name;historyCustomer=null;enterEditor() }},modifier=Modifier.fillMaxWidth()){Text("إضافة فاتورة للعميل")}
             }else{
-                PageHeading("العملاء","دليل العملاء المسجلين")
                 var addingCustomer by remember{mutableStateOf(false)}
                 var customerToDelete by remember{mutableStateOf<Customer?>(null)}
                 customerToDelete?.let{target->AlertDialog(onDismissRequest={customerToDelete=null},title={Text("حذف العميل من الدليل؟")},text={Text("إزالة «"+target.name+"» من قائمة العملاء والاختيار فقط. لن تُحذف أو تتغير أي فاتورة أو مبلغ تحصيل أو رصيد سابق.")},
@@ -1203,6 +1216,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         if(section == 5) {
             PageHeading("الإعدادات","إدارة الحساب والتطبيق")
             CashAgentProfileCard(defaultAgent,defaultCode){section=8}
+            SettingsGroup("إدارة البيانات"){
+                SettingsRow("دليل العملاء",R.drawable.ht_people){historyCustomer=null;section=4}
+            }
             SettingsGroup("الحساب والتخزين"){
                 SettingsRow(if(googleAccount==null)"تسجيل الدخول / الحساب" else "حساب Google",R.drawable.ht_person){section=11}
                 CashDivider()
@@ -1473,10 +1489,18 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }}
         }
         if(section == 1) {
-            PageHeading("الكشوف","سجل كشوف التحصيل والتوريدات")
-            CashTwoTabs("كشوف التحصيل","التوريدات",recordsTab){recordsTab=it}
-            if(recordsTab==0)Button(onClick={startNewSheet()},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)){
-                Icon(painterResource(R.drawable.ht_add),null,Modifier.size(20.dp));Spacer(Modifier.width(6.dp));Text("كشف جديد")
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                Row(Modifier.weight(1f).heightIn(min=40.dp)){
+                    listOf("التحصيل","التوريدات").forEachIndexed{i,label->
+                        Column(Modifier.weight(1f).clickable(role=Role.Tab){recordsTab=i},horizontalAlignment=Alignment.CenterHorizontally){
+                            Box(Modifier.fillMaxWidth().height(38.dp),contentAlignment=Alignment.Center){Text(label,fontWeight=if(recordsTab==i)FontWeight.Bold else FontWeight.Normal,color=if(recordsTab==i)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium,maxLines=1)}
+                            Box(Modifier.fillMaxWidth().height(2.dp).background(if(recordsTab==i)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant))
+                        }
+                    }
+                }
+                if(recordsTab==0)Button(onClick={startNewSheet()},modifier=Modifier.heightIn(min=40.dp),shape=RoundedCornerShape(8.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=4.dp)){
+                    Icon(painterResource(R.drawable.ht_add),null,Modifier.size(16.dp));Spacer(Modifier.width(3.dp));Text("كشف جديد",style=MaterialTheme.typography.labelMedium)
+                }
             }
         }
         if(section == 2) {
@@ -1522,12 +1546,11 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }
         if(section == 1 && recordsTab==0) {
             var sheetQuery by remember { mutableStateOf("") }
-            OutlinedTextField(sheetQuery,{sheetQuery=it},placeholder={Text("بحث برقم الكشف أو التاريخ أو المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true,
-                leadingIcon={Icon(painterResource(R.drawable.ht_search),null)},shape=RoundedCornerShape(12.dp))
+            CashCompactRecordsSearch(sheetQuery,{sheetQuery=it})
             val reads=remember(savedIds,syncRevision,deletionRevision,remittanceRevision){savedIds.map{runCatching{store.read(it)}}}
             if(reads.any{it.isFailure})Text("تعذر قراءة بعض الكشوف",color=MaterialTheme.colorScheme.error)
             val visible=reads.mapNotNull{it.getOrNull()}.filter{saved->sheetQuery.isBlank()||CatalogSearch.normalize(saved.number+" "+saved.date+" "+saved.agentName).contains(CatalogSearch.normalize(sheetQuery.trim()))}.sortedByDescending{it.date}
-            SectionTitle("الكشوف المحفوظة ("+visible.size+")")
+            Text("الكشوف المحفوظة ("+visible.size+")",style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold,modifier=Modifier.padding(vertical=3.dp))
             if(visible.isEmpty())CashEmptyState(if(savedIds.isEmpty())"لا توجد كشوف محفوظة" else "لا توجد نتائج مطابقة","سجل التحصيل واحفظ الكشف ليظهر هنا.")
             visible.forEach{saved->key(saved.id){
                 val printAction:(()->Unit)?=if(saved.invoices.isNotEmpty()&&saved.agentName.isNotBlank()&&saved.agentCode.isNotBlank()) { {requestPrint(saved)} } else null
@@ -1548,7 +1571,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }
         }
         }
-        if(notice.isNotBlank()){
+        if(notice.isNotBlank()&&section!=13){
             Surface(color=MaterialTheme.colorScheme.surfaceVariant){
                 Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=2.dp),verticalAlignment=Alignment.CenterVertically){
                     Text(notice,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
@@ -1564,13 +1587,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                     OutlinedButton(onClick={requestPrint(sheet)},enabled=printable,modifier=Modifier.weight(1f).heightIn(min=44.dp),shape=RoundedCornerShape(10.dp)){Text("طباعة / PDF")}
                 }
             }
-        }else if(section in listOf(4,1,3,7,5)&&historyCustomer==null){
-            NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp) {
-                listOf(Triple(4,R.drawable.ht_people,"العملاء"),Triple(1,R.drawable.nav_records,"الكشوف"),Triple(3,R.drawable.nav_home,"الرئيسية"),Triple(7,R.drawable.nav_reports,"التقارير"),Triple(5,R.drawable.nav_settings,"الإعدادات")).forEach{(id,asset,label)->
-                    NavigationBarItem(selected=section==id,onClick={historyCustomer=null;section=id},enabled=!cloudBusy,
-                        colors=NavigationBarItemDefaults.colors(selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary,indicatorColor=MaterialTheme.colorScheme.primaryContainer,unselectedIconColor=MaterialTheme.colorScheme.onSurfaceVariant,unselectedTextColor=MaterialTheme.colorScheme.onSurfaceVariant),
-                        icon={Icon(painterResource(asset),null,Modifier.size(24.dp))},label={Text(label,maxLines=1,style=MaterialTheme.typography.labelSmall)})
-                }
+        }else if(section in listOf(13,1,3,7,5)&&historyCustomer==null&&!keyboardVisible){
+            CashCompactBottomTabs(section,!cloudBusy){id->
+                if(section!=id){notice="";historyCustomer=null;section=id}
             }
         }
     }
@@ -1716,4 +1735,54 @@ private fun CashAboutScreen() {
         }},
         confirmButton={TextButton(onClick={privacy=false}){Text("إغلاق")}}
     )
+}
+
+// Compact working screens share one header instead of a brand header plus a second large title.
+@Composable
+private fun CashWorkspaceHeader(title:String,onBack:()->Unit,enabled:Boolean){
+    val c=MaterialTheme.colorScheme
+    Surface(color=c.surface){
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=10.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+            Box(Modifier.size(36.dp).background(c.primaryContainer,RoundedCornerShape(8.dp)).clickable(enabled=enabled,role=Role.Button,onClick=onBack),contentAlignment=Alignment.Center){
+                Text("›",style=MaterialTheme.typography.headlineSmall,color=c.onPrimaryContainer,fontWeight=FontWeight.Bold)
+            }
+            Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium.copy(fontSize=17.sp),fontWeight=FontWeight.Bold,maxLines=1)
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr){
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){
+                    Image(painterResource(R.drawable.ct_mark),"CashTracker",Modifier.size(27.dp))
+                    Text("Cash",style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold,color=c.onSurface)
+                    Text("Tracker",style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold,color=c.primary)
+                }
+            }
+        }
+    }
+    HorizontalDivider(color=c.outlineVariant)
+}
+@Composable
+private fun CashCompactRecordsSearch(value:String,onChange:(String)->Unit){
+    val c=MaterialTheme.colorScheme
+    val shape=RoundedCornerShape(8.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min=40.dp).background(c.surface,shape).border(1.dp,c.outlineVariant,shape).padding(horizontal=9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        Icon(painterResource(R.drawable.ht_search),null,Modifier.size(20.dp),tint=c.onSurfaceVariant)
+        BasicTextField(value,onChange,singleLine=true,modifier=Modifier.weight(1f),textStyle=MaterialTheme.typography.bodyMedium.copy(color=c.onSurface),
+            decorationBox={inner->Box{if(value.isBlank())Text("بحث برقم الكشف أو التاريخ أو المندوب",style=MaterialTheme.typography.bodySmall,color=c.onSurfaceVariant);inner()}})
+        if(value.isNotEmpty())Text("×",Modifier.clickable(role=Role.Button){onChange("")}.padding(6.dp),color=c.onSurfaceVariant)
+    }
+}
+@Composable
+private fun CashCompactBottomTabs(section:Int,enabled:Boolean,onSelect:(Int)->Unit){
+    val c=MaterialTheme.colorScheme
+    Surface(color=c.surface,shadowElevation=2.dp){
+        Row(Modifier.fillMaxWidth().heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically){
+            listOf(Triple(13,R.drawable.ht_box,"المبيعات"),Triple(1,R.drawable.nav_records,"الكشوف"),Triple(3,R.drawable.nav_home,"الرئيسية"),Triple(7,R.drawable.nav_reports,"التقارير"),Triple(5,R.drawable.nav_settings,"الإعدادات")).forEach{(id,asset,label)->
+                val active=section==id
+                Column(Modifier.weight(1f).heightIn(min=56.dp).semantics{selected=active}.clickable(enabled=enabled,role=Role.Tab){onSelect(id)}.padding(vertical=3.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                    Box(Modifier.width(48.dp).height(27.dp).background(if(active)c.primaryContainer else Color.Transparent,RoundedCornerShape(15.dp)),contentAlignment=Alignment.Center){
+                        Icon(painterResource(asset),null,Modifier.size(21.dp),tint=if(active)c.primary else c.onSurfaceVariant)
+                    }
+                    Text(label,maxLines=1,style=MaterialTheme.typography.labelSmall.copy(fontSize=10.sp),color=if(active)c.primary else c.onSurfaceVariant,fontWeight=if(active)FontWeight.Bold else FontWeight.Normal)
+                }
+            }
+        }
+    }
 }
