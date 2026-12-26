@@ -47,8 +47,9 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
     var group by remember{mutableStateOf<Category?>(null)}
     var soldOnly by remember{mutableStateOf(false)}
     var expanded by remember{mutableStateOf<String?>(null)}
-    var catalogResult by remember(syncRevision){mutableStateOf(runCatching{store.catalog()})}
-    var reportResult by remember(agentName,agentCode,syncRevision){mutableStateOf(runCatching{
+    var catalogResult by remember(context,syncRevision){mutableStateOf(runCatching{store.catalogOrInitialize()})}
+    var reportResult by remember(context,agentName,agentCode,syncRevision){mutableStateOf(runCatching{
+        catalogResult.getOrThrow()
         if(agentName.isBlank()||agentCode.isBlank())null else store.open(agentName,agentCode,LocalDate.now())
     })}
     var reportList by remember(syncRevision){mutableStateOf(runCatching{store.reports()})}
