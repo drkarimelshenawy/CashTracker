@@ -75,6 +75,7 @@ object BackupRestore {
                     }
                 }
             }
+            RemittanceReceiptValidation.validate(stage,originalFiles.filter{it.relativeTo(stage).invariantSeparatorsPath.startsWith("collections/")}.map{CollectionStore.decode(JSONObject(it.readText()))})
             val localDeleted=PermanentDeletion.read(context.filesDir)
             val merged=localDeleted+PermanentDeletion.read(stage)
             PermanentDeletion.scrub(stage,merged)

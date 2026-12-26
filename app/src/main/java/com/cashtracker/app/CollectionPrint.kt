@@ -14,10 +14,10 @@ import java.io.File
 import com.cashtracker.app.domain.CollectionSheet
 
 object CollectionPrint {
-    fun start(context: Context, sheet: CollectionSheet, receipts: List<Pair<String,File>>) {
+    fun start(context: Context, sheet: CollectionSheet, receipts: List<Pair<String,File>>,remittanceReceipts:List<Pair<String,File>> = emptyList()) {
         val file = File.createTempFile("collection-", ".pdf", context.cacheDir)
         try {
-            file.outputStream().use { CollectionSheetPdf.write(context,sheet,it,receipts = receipts) }
+            file.outputStream().use { CollectionSheetPdf.write(context,sheet,it,receipts = receipts,remittanceReceipts=remittanceReceipts) }
             val count = ReceiptPreview.pageCount(file)
             val manager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
             manager.print("CashTracker", object : PrintDocumentAdapter() {

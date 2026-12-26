@@ -20,10 +20,10 @@ internal data class DeletedIds(
     init { require((sheets+invoices+payments+affectedSheets).all{CashPdfExportPolicy.validSheetId(it)}) }
     operator fun plus(other:DeletedIds)=DeletedIds(sheets+other.sheets,invoices+other.invoices,payments+other.payments,affectedSheets+other.affectedSheets)
     fun filter(sheet:CollectionSheet):CollectionSheet? = if(sheet.id in sheets)null else sheet.copy(
-        invoices=sheet.invoices.filterNot{it.id in invoices}.map{it.copy(payments=it.payments.filterNot{p->p.id in payments})})
+        invoices=sheet.invoices.filterNot{it.id in invoices}.map{it.copy(payments=it.payments.filterNot{p->p.id in payments})},remittances=sheet.remittances.filterNot{it.id in payments})
     fun descendants(sheet:CollectionSheet):DeletedIds {
         val removed=sheet.invoices.filter{sheet.id in sheets||it.id in invoices}
-        return copy(invoices=invoices+removed.map{it.id},payments=payments+removed.flatMap{it.payments}.map{it.id})
+        return copy(invoices=invoices+removed.map{it.id},payments=payments+removed.flatMap{it.payments}.map{it.id}+(if(sheet.id in sheets)sheet.remittances.map{it.id}else emptyList()))
     }
     fun json()=JSONObject().put("schema",1).put("sheets",JSONArray(sheets.sorted())).put("invoices",JSONArray(invoices.sorted()))
         .put("payments",JSONArray(payments.sorted())).put("affectedSheets",JSONArray(affectedSheets.sorted()))
@@ -129,6 +129,15 @@ internal object PermanentDeletion {
         }
     }
     fun recover(c:Context)=synchronized(CashDataLock.lock){scrub(c.filesDir);scrubArchives(c.filesDir)}
+    /** Payment markers also identify company receipt owners; never retain the deleted amount/image. */
+    fun deleteRemittance(c:Context,sheet:CollectionSheet,id:String)=synchronized(CashDataLock.lock){
+        require(sheet.remittances.any{it.id==id})
+        CashSyncArchive.recover(c)
+        val marker=read(c.filesDir)+DeletedIds(payments=setOf(id),affectedSheets=setOf(sheet.id))
+        persist(c.filesDir,marker);scrub(c.filesDir,marker);scrubArchives(c.filesDir)
+        c.cacheDir.listFiles().orEmpty().filter{it.name.startsWith("collection-")&&it.extension=="pdf"}.forEach(::remove)
+        runCatching{CashSyncPrefs.queue(c)}
+    }
     fun delete(c:Context,sheet:CollectionSheet,invoiceId:String?=null,paymentId:String?=null)=synchronized(CashDataLock.lock){
         CashSyncArchive.recover(c)
         val root=c.filesDir

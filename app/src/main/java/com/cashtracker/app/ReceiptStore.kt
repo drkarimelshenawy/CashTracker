@@ -4,8 +4,8 @@ import android.net.Uri
 import java.io.File
 import java.security.MessageDigest
 
-class ReceiptStore(private val context: Context, private val invoicePhotos:Boolean = false, private val staged:Boolean = false) {
-    init { require(!staged || invoicePhotos) }
+class ReceiptStore(private val context: Context, private val invoicePhotos:Boolean = false, private val staged:Boolean = false, private val remittancePhoto:Boolean = false) {
+    init { require(!staged || invoicePhotos); require(!remittancePhoto || (!invoicePhotos && !staged)) }
     private fun directory(paymentId: String): File {
         require(paymentId.matches(Regex("[a-zA-Z0-9-]{1,80}")))
         return File(context.filesDir, (if(staged)"pending-invoice-photos" else if(invoicePhotos)"invoice-photos" else "receipts")+"/$paymentId").apply { mkdirs() }
@@ -15,7 +15,7 @@ class ReceiptStore(private val context: Context, private val invoicePhotos:Boole
         val deleted=PermanentDeletion.read(context.filesDir)
         require(paymentId !in (if(staged)deleted.sheets else if(invoicePhotos)deleted.invoices else deleted.payments))
         val type = context.contentResolver.getType(uri)
-        if(invoicePhotos)require(type in setOf("image/jpeg","image/png","image/webp"))
+        if(invoicePhotos||remittancePhoto)require(type in setOf("image/jpeg","image/png","image/webp"))
         val ext = when(type) { "image/jpeg" -> "jpg"; "image/png" -> "png"; "application/pdf" -> "pdf"; "image/webp" -> "webp"; else -> error("Unsupported receipt format") }
         val dir = directory(paymentId)
         val tmp = File.createTempFile("receipt-", ".tmp", dir)
@@ -32,7 +32,7 @@ class ReceiptStore(private val context: Context, private val invoicePhotos:Boole
                     require(total > 0); out.fd.sync()
                 }
             }
-            if(invoicePhotos){
+            if(invoicePhotos||remittancePhoto){
                 val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
                 android.graphics.BitmapFactory.decodeFile(tmp.path,bounds)
                 require(bounds.outWidth>0&&bounds.outHeight>0&&bounds.outMimeType in setOf("image/jpeg","image/png","image/webp"))

@@ -10,6 +10,7 @@ object BackupExport {
     fun write(context: Context, output: OutputStream) = synchronized(CashDataLock.lock) {
         val root = context.filesDir
         PermanentDeletion.scrub(root)
+        RemittanceReceiptValidation.validate(root,File(root,"collections").listFiles().orEmpty().filter{it.isFile&&it.name.endsWith(".json")}.map{CollectionStore.decode(org.json.JSONObject(it.readText()))})
         val sources = listOf("collections","receipts","invoice-photos","customers.json","active-draft.json",PermanentDeletion.FILE)
         ZipOutputStream(output).use { zip ->
             zip.putNextEntry(ZipEntry("cashtracker-version.txt"))

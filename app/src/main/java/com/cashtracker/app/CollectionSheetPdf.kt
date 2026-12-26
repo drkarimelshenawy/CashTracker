@@ -11,15 +11,15 @@ object CollectionSheetPdf {
     const val ROWS = MediterraneoTemplate.ROWS
 
     /** Both export and Android print must use the actual bundled company logo and print fonts. */
-    fun write(context: android.content.Context, sheet: CollectionSheet, output: OutputStream, receipts: List<Pair<String, File>> = emptyList()) {
+    fun write(context: android.content.Context, sheet: CollectionSheet, output: OutputStream, receipts: List<Pair<String, File>> = emptyList(), remittanceReceipts:List<Pair<String,File>> = emptyList()) {
         val logo = requireNotNull(BitmapFactory.decodeResource(context.resources, R.drawable.mediterraneo_logo)) { "Company logo missing" }
         try {
-            writeForm(sheet, output, logo, context.resources.getFont(R.font.noto_sans_arabic_regular), context.resources.getFont(R.font.noto_sans_arabic_bold), receipts)
+            writeForm(sheet, output, logo, context.resources.getFont(R.font.noto_sans_arabic_regular), context.resources.getFont(R.font.noto_sans_arabic_bold), receipts,remittanceReceipts)
         } finally { logo.recycle() }
     }
 
-    private fun writeForm(sheet: CollectionSheet, output: OutputStream, logo: Bitmap, regular: Typeface, bold: Typeface, receipts: List<Pair<String, File>>) {
-        val pages = sheet.pages(ROWS)
+    private fun writeForm(sheet: CollectionSheet, output: OutputStream, logo: Bitmap, regular: Typeface, bold: Typeface, receipts: List<Pair<String, File>>,remittanceReceipts:List<Pair<String,File>>) {
+        val pages = sheet.pages(ROWS-1) // reserve last existing row, never change A4 table geometry
         val doc = PdfDocument()
         val t = MediterraneoTemplate
         try {
@@ -59,13 +59,23 @@ object CollectionSheetPdf {
                 val logoHeight=(logoRight-logoLeft)*src.height()/src.width()
                 c.drawBitmap(logo,src,RectF(logoLeft,logoTop,logoRight,logoTop+logoHeight),Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
 
-                text("كشف توريد نقدية رقم "+sheet.number.ifBlank{"................"},43f,43.3f,124f,9f,4.6f,true)
+                val embedded=remittanceReceipts.firstOrNull().takeIf{index==0}
+                if(embedded!=null){
+                    val bitmap=ReceiptPreview.render(embedded.second,0)
+                    try{
+                        val left=15f;val right=64f;val top=15f;val bottom=79f
+                        val scale=minOf((right-left)/bitmap.width,(bottom-top)/bitmap.height)
+                        val w=bitmap.width*scale;val h=bitmap.height*scale
+                        c.drawBitmap(bitmap,null,RectF(left+(right-left-w)/2,top+(bottom-top-h)/2,left+(right-left+w)/2,top+(bottom-top+h)/2),Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                    }finally{bitmap.recycle()}
+                }
+                text((if(remittanceReceipts.isNotEmpty())"كشف توريد نقدية رقم " else "كشف تحصيل نقدية رقم ")+sheet.number.ifBlank{"................"},if(embedded!=null)70f else 43f,43.3f,if(embedded!=null)70f else 124f,9f,4.6f,true)
                 text("كود المندوب: "+sheet.agentCode.ifBlank{"................"},100f,54.8f,94.5f,7.6f,3.8f,false,Layout.Alignment.ALIGN_NORMAL)
                 text("الاسم: "+sheet.agentName.ifBlank{"........................"},100f,62.4f,94.5f,7.6f,3.8f,false,Layout.Alignment.ALIGN_NORMAL)
                 val date=sheet.date.format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy",java.util.Locale.ROOT))
                 text("التاريخ:",180f,70f,14.5f,7.6f,3.8f,false,Layout.Alignment.ALIGN_NORMAL)
                 text(date,126f,70f,53.5f,7.6f,3.8f,false,Layout.Alignment.ALIGN_OPPOSITE,1,TextDirectionHeuristics.LTR)
-                if(pages.size>1)text((index+1).toString()+" / "+pages.size,15f,63f,30f,7f,3.3f)
+                if(pages.size>1)text((index+1).toString()+" / "+pages.size,if(embedded!=null)70f else 15f,63f,30f,7f,3.3f)
 
                 val xs=t.columns()
                 val top=t.TOP
@@ -85,9 +95,17 @@ object CollectionSheetPdf {
                         line(xs.first(),y,xs.last(),y)
                         p.pathEffect=null;p.color=Color.BLACK;p.strokeWidth=.28f
                     }
+                    if(index==pages.lastIndex&&r==ROWS-1){
+                        val shade=Paint().apply{color=Color.rgb(239,239,239)}
+                        c.drawRect(xs.first()+.15f,y+.15f,xs.last()-.15f,y+rowHeight-.15f,shade)
+                        xs.forEach{line(it,y,it,y+rowHeight)}
+                        line(xs.first(),y,xs.last(),y)
+                        text("إجمالي التحصيل",xs[4]+.6f,y,xs[5]-xs[4]-1.2f,rowHeight,3.8f,true)
+                        text(sheet.paid.toPlainString(),xs[1]+.6f,y,xs[2]-xs[1]-1.2f,rowHeight,3.8f,true)
+                    }
                     val invoice=rows.getOrNull(r)
                     if(invoice!=null){
-                        val values=listOf(printedInvoiceNotes(invoice.notes,invoice.amount,invoice.paid),invoice.paid.toPlainString(),invoice.amount.toPlainString(),invoice.number,invoice.customer.name,(index*ROWS+r+1).toString())
+                        val values=listOf(printedInvoiceNotes(invoice.notes,invoice.amount,invoice.paid),invoice.paid.toPlainString(),invoice.amount.toPlainString(),invoice.number,invoice.customer.name,(index*(ROWS-1)+r+1).toString())
                         values.forEachIndexed{i,v->text(v,xs[i]+.6f,y,xs[i+1]-xs[i]-1.2f,rowHeight,3.8f,false,Layout.Alignment.ALIGN_CENTER,if(i==0||i==4)2 else 1)}
                     }
                 }
@@ -103,7 +121,9 @@ object CollectionSheetPdf {
                 doc.finishPage(page)
             }
             var pageNumber = pages.size
-            receipts.forEach { (label, file) ->
+            val annex=receipts.map{Triple("إيصال تحصيل",it.first,it.second)}+
+                remittanceReceipts.drop(1).map{Triple("وصل توريد",it.first,it.second)}
+            annex.forEach { (kind,label, file) ->
                 val count = ReceiptPreview.pageCount(file)
                 repeat(count) { index ->
                     val bitmap = ReceiptPreview.render(file,index)
@@ -112,7 +132,7 @@ object CollectionSheetPdf {
                         val canvas = page.canvas
                         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
                         val title = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14f; color = Color.BLACK; typeface=regular }
-                        val heading = "إيصال سداد — " + label + " (" + (index+1) + "/" + count + ")"
+                        val heading = kind+" — " + label + " (" + (index+1) + "/" + count + ")"
                         val layout = StaticLayout.Builder.obtain(heading,0,heading.length,title,535)
                             .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_RTL).setAlignment(Layout.Alignment.ALIGN_CENTER).build()
                         canvas.save(); canvas.translate(30f,25f); layout.draw(canvas); canvas.restore()

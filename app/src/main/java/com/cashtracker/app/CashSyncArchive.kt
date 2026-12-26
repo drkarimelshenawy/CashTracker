@@ -31,7 +31,7 @@ internal object CashSyncArchive {
     fun snapshot(c:Context,dest:File):String=synchronized(CashDataLock.lock){
         recover(c)
         PermanentDeletion.scrub(c.filesDir)
-        val fs=files(c.filesDir);require(fs.size<=10000&&fs.values.sumOf{it.length()}<=512L*1024*1024)
+        val fs=files(c.filesDir);RemittanceReceiptValidation.validate(c.filesDir,fs.filterKeys{it.startsWith("collections/")}.values.map{CollectionStore.decode(JSONObject(it.readText()))});require(fs.size<=10000&&fs.values.sumOf{it.length()}<=512L*1024*1024)
         val before=hash(c.filesDir);write(c.filesDir,dest);check(before==hash(c.filesDir));before
     }
     fun write(root:File,zip:File){
@@ -56,6 +56,7 @@ internal object CashSyncArchive {
             n.startsWith("collections/")->{val s=CollectionStore.decode(JSONObject(f.readText()));require(s.id+".json"==f.name);sheets.add(s)}
             else->{require(f.length()>0&&digest(f)==f.nameWithoutExtension);if(n.startsWith("invoice-photos/")){require(f.extension!="pdf");val o=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true};android.graphics.BitmapFactory.decodeFile(f.path,o);require(o.outWidth>0&&o.outHeight>0)}}
         }}
+        RemittanceReceiptValidation.validate(stage,sheets)
         val markers=PermanentDeletion.read(stage)
         require(sheets.all{markers.filter(it)==it})
         require(files(stage).keys.none{n->val parts=n.split('/');parts.size>=3&&((parts[0]=="receipts"&&parts[1] in markers.payments)||(parts[0]=="invoice-photos"&&parts[1] in markers.invoices))})
@@ -88,8 +89,10 @@ internal object CashSyncArchive {
             if(before.exists() && (!after.exists()||digest(before)!=digest(after))){
                 val oldSheet=CollectionStore.decode(JSONObject(before.readText()))
                 val filtered=remoteDeleted.filter(oldSheet)
-                if(filtered==oldSheet || (filtered==null && after.exists()) ||
-                    (filtered!=null && (!after.exists()||filtered!=CollectionStore.decode(JSONObject(after.readText())))))throw CashStorageConflict()
+                val newSheet=if(after.exists())CollectionStore.decode(JSONObject(after.readText()))else null
+                val remittancesOnly=newSheet!=null && oldSheet.copy(remittances=emptyList())==newSheet.copy(remittances=emptyList())
+                if(!remittancesOnly && (filtered==oldSheet || (filtered==null && after.exists()) ||
+                    (filtered!=null && (newSheet==null||filtered!=newSheet))))throw CashStorageConflict()
             }
             if(!before.exists()&&after.exists())throw CashStorageConflict()
         }

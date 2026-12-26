@@ -262,7 +262,7 @@ internal object CashOnboardingPrefs {
                         else->{
                             CashIconTile(R.drawable.ht_people)
                             Text("بيانات المندوب",style=MaterialTheme.typography.headlineMedium)
-                            Text("تُستخدم تلقائيًا عند إنشاء كشف توريد جديد. يمكنك تعديلها من إعدادات التطبيق لاحقًا.")
+                            Text("تُستخدم تلقائيًا عند إنشاء كشف تحصيل جديد. يمكنك تعديلها من إعدادات التطبيق لاحقًا.")
                             OutlinedTextField(representative,{representative=it},label={Text("اسم المندوب")},
                                 modifier=Modifier.fillMaxWidth().testTag("welcome-agent-name").cashEnter(nextRepCode),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextRepCode))
                             OutlinedTextField(repCode,{repCode=invoiceDigits(it)},label={Text("كود المندوب")},

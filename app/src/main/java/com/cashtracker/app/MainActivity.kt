@@ -152,6 +152,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     var savedIds by remember { mutableStateOf(store.ids()) }
     val syncRevision by CashSyncCoordinator.changed.collectAsState()
     var deletionRevision by remember { mutableIntStateOf(0) }
+    var remittanceRevision by remember { mutableIntStateOf(0) }
     var accountRevision by remember { mutableIntStateOf(0) }
     val googleAccount=remember(accountRevision){GoogleAccountSession.current(context)}
     var notice by remember { mutableStateOf(if(restored.isFailure) "تعذر استعادة المسودة؛ لن يتم استبدالها تلقائياً" else "") }
@@ -175,8 +176,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     var error by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
     val invoices = remember { mutableStateListOf<Invoice>().apply { addAll(initial?.sheet?.invoices.orEmpty()) } }
-    val sheet = CollectionSheet(id = sheetId, number = sheetNumber, agentCode = code, agentName = agent, date = date, invoices = invoices.toList())
-    val draft = CollectionDraft(sheet,customer,number,amount,paid,method.name,reference,notes)
+    val companyLedger = remember(sheetId,syncRevision,deletionRevision,remittanceRevision){runCatching{store.read(sheetId).remittances}.getOrDefault(emptyList())}
+    val sheet = CollectionSheet(id = sheetId, number = sheetNumber, agentCode = code, agentName = agent, date = date, invoices = invoices.toList(),remittances=companyLedger)
+    val draft = CollectionDraft(sheet.copy(remittances=emptyList()),customer,number,amount,paid,method.name,reference,notes)
     LaunchedEffect(draft) {
         if (restored.isSuccess) runCatching { draftStore.save(draft) }.onFailure { notice = "تعذر حفظ المسودة" }
     }
@@ -216,7 +218,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         var ref by remember(old.id) { mutableStateOf(old.reference) }
         var err by remember(old.id) { mutableStateOf("") }
         val editRefFocus=remember(old.id){FocusRequester()};val nextEditRef:()->Unit={editRefFocus.requestFocus()}
-        AlertDialog(onDismissRequest = { editPayment = null }, title = { Text("تعديل دفعة السداد") },
+        AlertDialog(onDismissRequest = { editPayment = null }, title = { Text("تعديل تحصيل") },
             text = { Column {
                 OutlinedTextField(value,{ value = it },label = { Text("المبلغ") },singleLine=true,modifier=Modifier.cashEnter(nextEditRef),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextEditRef))
                 OutlinedTextField(ref,{ ref = it },label = { Text("الرقم المرجعي") },singleLine=true,modifier=Modifier.focusRequester(editRefFocus).cashEnter(finishInput),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=cashKeyboardActions(finishInput))
@@ -240,7 +242,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         var extraMethod by remember(id) { mutableStateOf(PaymentMethod.CASH) }
         var extraError by remember(id) { mutableStateOf("") }
         val extraRefFocus=remember(id){FocusRequester()};val nextExtraRef:()->Unit={extraRefFocus.requestFocus()}
-        AlertDialog(onDismissRequest = { additionalPayment = null }, title = { Text("إضافة دفعة سداد") },
+        AlertDialog(onDismissRequest = { additionalPayment = null }, title = { Text("إضافة تحصيل") },
             text = { Column {
                 OutlinedTextField(extraAmount,{ extraAmount = it },label = { Text("المبلغ") },singleLine=true,modifier=Modifier.cashEnter(nextExtraRef),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextExtraRef))
                 PaymentMethod.entries.forEach { m ->
@@ -316,12 +318,12 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             sheetId=UUID.randomUUID().toString();sheetNumber=store.nextNumber();date=LocalDate.now()
             invoices.clear();customer="";number="";amount="";paid="";reference="";notes="";error=""
             agent=defaultAgent;code=defaultCode;method=PaymentMethod.CASH
-        }else if(filtered!=sheet){invoices.clear();invoices.addAll(filtered.invoices)}
+        }else if(filtered.copy(remittances=emptyList())!=sheet.copy(remittances=emptyList())){invoices.clear();invoices.addAll(filtered.invoices)}
     }
     var pendingInvoicePhotoDelete by remember { mutableStateOf<Triple<String,File,Boolean>?>(null) }
     pendingInvoicePhotoDelete?.let { (invoiceId,file,isPending) ->
         AlertDialog(onDismissRequest={pendingInvoicePhotoDelete=null},title={Text("حذف صورة الفاتورة؟")},
-            text={Text("سيتم إزالة هذه الصورة فقط؛ الفاتورة ومبالغ السداد محفوظة.")},
+            text={Text("سيتم إزالة هذه الصورة فقط؛ الفاتورة ومبالغ التحصيل محفوظة.")},
             confirmButton={TextButton(onClick={
                 runCatching{(if(isPending)pendingPhotoStore else invoicePhotoStore).remove(invoiceId,file)}.onSuccess{invoicePhotoRevision++;notice="تم حذف الصورة"}.onFailure{notice="تعذر حذف الصورة"}
                 pendingInvoicePhotoDelete=null
@@ -563,19 +565,23 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }
     }
     var includeReceipts by remember(sheetId) { mutableStateOf(false) }
+    var includeRemitReceipts by remember(sheetId){mutableStateOf(false)}
     var exportSheet by remember { mutableStateOf<CollectionSheet?>(null) }
     var exportIncludeReceipts by remember { mutableStateOf(false) }
+    var exportIncludeRemitReceipts by remember{mutableStateOf(false)}
     var showPrintOptions by remember { mutableStateOf(false) }
     var printTarget by remember { mutableStateOf<CollectionSheet?>(null) }
     fun requestPrint(target:CollectionSheet){
-        includeReceipts=false;printTarget=target;showPrintOptions=true
+        includeReceipts=false;includeRemitReceipts=false;printTarget=target;showPrintOptions=true
     }
 
     fun pdfReceipts(target:CollectionSheet,include:Boolean):List<Pair<String,File>> =
         if(include)target.invoices.flatMap{invoice->invoice.payments.flatMap{payment->
             receiptStore.list(payment.id).map{file->(invoice.customer.name+" — "+invoice.number+" — "+payment.reference) to file}
         }} else emptyList()
-    data class DrivePdfRequest(val target:CollectionSheet,val receipts:Boolean,val account:GoogleAccountSession.Account)
+    fun pdfRemittanceReceipts(target:CollectionSheet,include:Boolean):List<Pair<String,File>> =
+        if(include)target.remittances.flatMap{r->receiptStore.list(r.id).map{f->("كشف "+target.number+" — "+cashMoney(r.amount)+" — "+r.date) to f}}else emptyList()
+    data class DrivePdfRequest(val target:CollectionSheet,val receipts:Boolean,val remitReceipts:Boolean,val account:GoogleAccountSession.Account)
     var drivePdfRequest by remember{mutableStateOf<DrivePdfRequest?>(null)}
     fun failDrivePdf(message:String){drivePdfRequest=null;cloudBusy=false;notice=message}
     fun runDrivePdf(token:String){
@@ -590,7 +596,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 require(GoogleAccountSession.current(context)?.uid==request.account.uid)
                 val temporary=File.createTempFile("cash-pdf-", ".pdf",context.cacheDir)
                 try{
-                    temporary.outputStream().use{out->CollectionSheetPdf.write(context,request.target,out,pdfReceipts(request.target,request.receipts))}
+                    temporary.outputStream().use{out->CollectionSheetPdf.write(context,request.target,out,pdfReceipts(request.target,request.receipts),pdfRemittanceReceipts(request.target,request.remitReceipts))}
                     require(GoogleAccountSession.current(context)?.uid==request.account.uid)
                     drive.uploadPdf(temporary,CashPdfExportPolicy.fileName(request.target.number,request.target.date.toString()))
                 }finally{temporary.delete()}
@@ -612,10 +618,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 .onFailure{failDrivePdf("تعذر تفويض Google Drive")}
         else failDrivePdf("تم إلغاء رفع PDF")
     }
-    fun startDrivePdf(target:CollectionSheet,receipts:Boolean){
+    fun startDrivePdf(target:CollectionSheet,receipts:Boolean,remitReceipts:Boolean){
         val expected=GoogleAccountSession.current(context)?:run{notice="سجّل الدخول بحساب Google أولًا";return}
         if(cloudBusy)return
-        drivePdfRequest=DrivePdfRequest(target,receipts,expected)
+        drivePdfRequest=DrivePdfRequest(target,receipts,remitReceipts,expected)
         showPrintOptions=false;cloudBusy=true;notice=""
         runCatching{
             driveSession.authorize(::runDrivePdf,{pending->
@@ -628,7 +634,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         val snapshot = exportSheet
         if (uri != null && snapshot != null) {
             runCatching {
-                val bytes = java.io.ByteArrayOutputStream().also { CollectionSheetPdf.write(context, snapshot, it, receipts = pdfReceipts(snapshot,exportIncludeReceipts)) }.toByteArray()
+                val bytes = java.io.ByteArrayOutputStream().also { CollectionSheetPdf.write(context, snapshot, it, receipts = pdfReceipts(snapshot,exportIncludeReceipts),remittanceReceipts=pdfRemittanceReceipts(snapshot,exportIncludeRemitReceipts)) }.toByteArray()
                 requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
             }.onSuccess { notice = "تم تصدير PDF" }.onFailure { notice = "تعذر تصدير PDF، راجع طول البيانات" }
         }
@@ -706,6 +712,36 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     fun hasPendingInvoice() = customer.isNotBlank()||number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank()||pendingPhotoStore.list(sheetId).isNotEmpty()
     // Preserve an unchanged historical header; new or edited representative codes must be numeric.
     fun validSheetAgentCode():Boolean = isInvoiceDigits(code) || (code.isNotBlank() && sheetId in savedIds && runCatching{store.read(sheetId).agentCode==code}.getOrDefault(false))
+    var remitTarget by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var remitHistory by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    fun openRemittance(target:CollectionSheet){
+        if(cloudBusy||deleting)return
+        val saved=runCatching{store.read(target.id)}.getOrNull()
+        if(saved==null||(target.id==sheetId&&(hasPendingInvoice()||saved.copy(remittances=emptyList())!=sheet.copy(remittances=emptyList())))){
+            notice="احفظ الكشف وتعديلاته أولًا قبل تسجيل التوريد";return
+        }
+        if(saved.pendingRemittance.signum()<=0){remitHistory=saved.id;return}
+        remitTarget=saved.id
+    }
+    remitTarget?.let{id->
+        val saved=remember(id,remittanceRevision,syncRevision,deletionRevision){runCatching{store.read(id)}.getOrNull()}
+        if(saved!=null&&saved.pendingRemittance.signum()>0)CashRemitDialog(saved,{remitTarget=null}){value,uri->
+            require(!cloudBusy&&!deleting)
+            store.addRemittance(id,value,uri)
+            savedIds=store.ids();remittanceRevision++;remitTarget=null;notice="تم حفظ التوريد"
+        }else LaunchedEffect(id){remitTarget=null}
+    }
+    remitHistory?.let{id->
+        val saved=remember(id,remittanceRevision,syncRevision,deletionRevision){runCatching{store.read(id)}.getOrNull()}
+        if(saved!=null)CashRemittanceHistory(saved,receiptStore,{file->remitHistory=null;previewFile=file},{rid->
+            require(!cloudBusy&&!deleting)
+            store.deleteRemittance(id,rid);savedIds=store.ids();remittanceRevision++;deletionRevision++;receiptRevision++
+            printTarget=null;exportSheet=null;showPrintOptions=false;previewFile=null
+            notice="تم حذف التوريد وتحديث المتبقي"
+        },{remitHistory=null})else LaunchedEffect(id){remitHistory=null}
+    }
+    var recordsTab by remember { mutableIntStateOf(0) }
+
     fun saveCurrentSheet(){
         if(hasPendingInvoice()){notice="أضف الفاتورة الحالية أولًا، ثم احفظ الكشف";return}
         runCatching { require(agent.isNotBlank()&&validSheetAgentCode()&&sheet.number.isNotBlank());store.save(sheet) }
@@ -779,7 +815,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }.onFailure{notice="رقم الكشف موجود بالفعل أو تعذر التحقق منه"}
     }
     if(numberPicker){
-        val result=remember(savedIds,syncRevision,deletionRevision){runCatching{store.ids().map{store.read(it)}}}
+        val result=remember(savedIds,syncRevision,deletionRevision,remittanceRevision){runCatching{store.ids().map{store.read(it)}}}
         val matches=result.getOrDefault(emptyList()).filter{numberChoice.isBlank()||collectionNumberKey(it.number).contains(collectionNumberKey(numberChoice))}.sortedByDescending{it.date}
         val exact=result.getOrDefault(emptyList()).filter{collectionNumberKey(it.number)==collectionNumberKey(numberChoice)&&numberChoice.isNotBlank()}
         AlertDialog(onDismissRequest={numberPicker=false},title={Text("اختيار رقم الكشف")},text={
@@ -859,20 +895,24 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             Text(selectedPrintSheet.date.toString()+" · "+selectedPrintSheet.invoices.size+" فاتورة",style=MaterialTheme.typography.bodyMedium)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Checkbox(checked=includeReceipts,onCheckedChange={includeReceipts=it})
-                Text("إضافة الإيصالات إلى ملف PDF",Modifier.weight(1f))
+                Text("إرفاق إيصالات التحصيل",Modifier.weight(1f))
+            }
+            if(selectedPrintSheet.remittances.isNotEmpty())Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Checkbox(checked=includeRemitReceipts,onCheckedChange={includeRemitReceipts=it})
+                Text("إرفاق وصل التوريد",Modifier.weight(1f))
             }
             Button(enabled=selectedPrintable&&!cloudBusy,onClick={
                 showPrintOptions=false
-                runCatching{CollectionPrint.start(context,selectedPrintSheet,pdfReceipts(selectedPrintSheet,includeReceipts))}
+                runCatching{CollectionPrint.start(context,selectedPrintSheet,pdfReceipts(selectedPrintSheet,includeReceipts),pdfRemittanceReceipts(selectedPrintSheet,includeRemitReceipts))}
                     .onFailure{notice="تعذر تجهيز الكشف للطباعة"}
             },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("معاينة وطباعة")}
             OutlinedButton(enabled=selectedPrintable&&!cloudBusy,onClick={
-                exportSheet=selectedPrintSheet;exportIncludeReceipts=includeReceipts;showPrintOptions=false
+                exportSheet=selectedPrintSheet;exportIncludeReceipts=includeReceipts;exportIncludeRemitReceipts=includeRemitReceipts;showPrintOptions=false
                 runCatching{export.launch(CashPdfExportPolicy.fileName(selectedPrintSheet.number,selectedPrintSheet.date.toString()))}
                     .onFailure{exportSheet=null;notice="تعذر فتح مكان حفظ PDF"}
             },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("حفظ PDF على الجهاز")}
             OutlinedButton(enabled=selectedPrintable&&!cloudBusy&&googleAccount!=null,onClick={
-                startDrivePdf(selectedPrintSheet,includeReceipts)
+                startDrivePdf(selectedPrintSheet,includeReceipts,includeRemitReceipts)
             },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("رفع PDF إلى Google Drive")}
             Text(if(googleAccount==null)"سجّل الدخول بحساب Google من الحساب الشخصي لتفعيل الرفع."
                  else "يُحفظ PDF منفصلًا في مجلد CashTracker PDF على "+googleAccount.email+". لن يُستبدل كشف سابق.",
@@ -905,7 +945,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         dismissButton={TextButton(onClick={confirmDraftBack=false}){Text("متابعة التعديل")}})
     BackHandler(enabled=section!=3 || cloudBusy,onBack=::goBack)
     val subpage=when(section){
-        0->"كشف توريد نقدية" to ""
+        0->"كشف تحصيل نقدية" to ""
         2->"النسخ الاحتياطي" to "حماية واستعادة بيانات التحصيل"
         4->historyCustomer?.let{it.name to "سجل العميل في الكشوف المحفوظة"}
         6->"حول التطبيق" to ""
@@ -928,7 +968,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }
         Box(Modifier.weight(1f).fillMaxWidth()){
         CashNoticePopup(
-            eligible=foreground&&section in listOf(1,3,4,5,7)&&historyCustomer==null&&!cloudBusy&&!keyboardVisible&&!showPrintPicker&&!showPrintOptions&&!updateSession.visible&&incoming==null,
+            eligible=foreground&&section in listOf(1,3,4,5,7)&&historyCustomer==null&&!cloudBusy&&!keyboardVisible&&!showPrintPicker&&!showPrintOptions&&remitTarget==null&&remitHistory==null&&!updateSession.visible&&incoming==null,
             onOpenInbox={section=10},
             onOpenUpdate={code->section=9;updateSession.check(true,code)}
         )
@@ -944,29 +984,30 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 }
                 Text(LocalDate.now().toString(),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            CashLedgerSummary("كشف التوريد الحالي"+sheetNumber.takeIf{it.isNotBlank()}?.let{" · "+it}.orEmpty(),sheet.total,sheet.paid,invoices.size)
+            val pagerSheets=remember(savedIds,syncRevision,deletionRevision,remittanceRevision){savedIds.mapNotNull{runCatching{store.read(it)}.getOrNull()}}
+            CashCurrentCollectionPager(sheet,pagerSheets,::openRemittance)
             CashHomeActions(onAdd={openCollectionEntry()},onPrint={showPrintPicker=true})
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 SectionTitle("آخر الكشوف",Modifier.weight(1f))
                 TextButton(onClick={section=1}){Text("عرض الكل")}
             }
-            val latest=remember(savedIds,syncRevision,deletionRevision){savedIds.map{runCatching{store.read(it)}}}
+            val latest=remember(savedIds,syncRevision,deletionRevision,remittanceRevision){savedIds.map{runCatching{store.read(it)}}}
             if(latest.any{it.isFailure})Text("تعذر قراءة بعض الكشوف",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
             val recent=latest.mapNotNull{it.getOrNull()}.sortedByDescending{it.date}.take(3)
             if(recent.isEmpty())CashEmptyState("مفيش كشوف محفوظة بعد","سجل أول تحصيل علشان يظهر هنا.")
-            else recent.forEach{saved->key(saved.id){CashSavedSheetCard(saved){openSavedSheet(saved.id)}}}
+            else recent.forEach{saved->key(saved.id){CashSavedSheetCard(saved,remit={openRemittance(saved)},history={remitHistory=saved.id}){openSavedSheet(saved.id)}}}
         }
         if(section == 4) {
             val selected=historyCustomer
             if(selected!=null){
-                val read=remember(savedIds,selected.id,syncRevision,deletionRevision){runCatching{savedIds.map{store.read(it)}}}
+                val read=remember(savedIds,selected.id,syncRevision,deletionRevision,remittanceRevision){runCatching{savedIds.map{store.read(it)}}}
                 if(read.isFailure) Text("تعذر قراءة بعض الكشوف؛ لا يمكن عرض إجمالي موثوق.",color=MaterialTheme.colorScheme.error)
                 else {
                     val rows=read.getOrThrow().flatMap{saved->saved.invoices.filter{it.customer.id==selected.id}.map{saved to it}}.sortedByDescending{it.first.date}
                     val total=rows.fold(BigDecimal.ZERO){a,r->a+r.second.amount}
                     val collected=rows.fold(BigDecimal.ZERO){a,r->a+r.second.paid}
-                    SummaryTiles("قيمة الفواتير" to total.toPlainString(),"السداد" to collected.toPlainString(),"المتبقي" to (total-collected).toPlainString(),"الفواتير" to rows.size.toString())
-                    rows.forEach{(saved,inv)->FormGroup("فاتورة "+inv.number){DetailLine("الكشف",saved.number);DetailLine("التاريخ",saved.date.toString());DetailLine("السداد",inv.paid.toPlainString());DetailLine("الحالة",inv.statusArabic)}}
+                    SummaryTiles("قيمة الفواتير" to total.toPlainString(),"التحصيل" to collected.toPlainString(),"المتبقي" to (total-collected).toPlainString(),"الفواتير" to rows.size.toString())
+                    rows.forEach{(saved,inv)->FormGroup("فاتورة "+inv.number){DetailLine("الكشف",saved.number);DetailLine("التاريخ",saved.date.toString());DetailLine("التحصيل",inv.paid.toPlainString());DetailLine("الحالة",inv.statusArabic)}}
                     if(rows.isEmpty()) Text("لا توجد فواتير محفوظة لهذا العميل")
                 }
                 Button(onClick={if(customer.isNotBlank() && customer!=selected.name && (number.isNotBlank()||amount.isNotBlank()||paid.isNotBlank()||notes.isNotBlank()||reference.isNotBlank())) { notice="أكمل الفاتورة الحالية أولاً" } else { customer=selected.name;historyCustomer=null;enterEditor() }},modifier=Modifier.fillMaxWidth()){Text("إضافة فاتورة للعميل")}
@@ -1048,7 +1089,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             CashAboutScreen()
         }
         if(section == 7){
-            CashReports(savedIds,store,revision=syncRevision+deletionRevision,onOpen={id->openSavedSheet(id)})
+            CashReports(savedIds,store,revision=syncRevision+deletionRevision+remittanceRevision,onOpen={id->openSavedSheet(id)},onRemit=::openRemittance,onHistory={remitHistory=it.id})
         }
         if(section == 0) {
         var showSheetAgent by remember(sheetId){mutableStateOf(agent.isBlank()||!validSheetAgentCode())}
@@ -1094,17 +1135,17 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         OutlinedTextField(number, { number = invoiceDigits(it) }, label = { Text("رقم الفاتورة") }, modifier = Modifier.fillMaxWidth().testTag("collect-invoice").focusRequester(invoiceFocus).cashEnter(nextAmount),singleLine=true,shape=RoundedCornerShape(12.dp),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number,imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextAmount))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(amount, { amount = it }, label = { Text("قيمة الفاتورة") }, modifier = Modifier.weight(1f).testTag("collect-amount").focusRequester(amountFocus).cashEnter(nextPaid), keyboardOptions = KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextPaid), singleLine = true)
-        OutlinedTextField(paid, { paid = it }, label = { Text("تم السداد") }, modifier = Modifier.weight(1f).testTag("collect-paid").focusRequester(paidFocus).cashEnter(nextAfterPaid), keyboardOptions = KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=if(method!=PaymentMethod.CASH||showNotes)ImeAction.Next else ImeAction.Done),keyboardActions=cashKeyboardActions(nextAfterPaid), singleLine = true)
+        OutlinedTextField(paid, { paid = it }, label = { Text("تم التحصيل") }, modifier = Modifier.weight(1f).testTag("collect-paid").focusRequester(paidFocus).cashEnter(nextAfterPaid), keyboardOptions = KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=if(method!=PaymentMethod.CASH||showNotes)ImeAction.Next else ImeAction.Done),keyboardActions=cashKeyboardActions(nextAfterPaid), singleLine = true)
         }
         val pendingValue=amount.toBigDecimalOrNull()
         val pendingPaid=if(paid.isBlank())BigDecimal.ZERO else paid.toBigDecimalOrNull()
         if(pendingValue!=null&&pendingPaid!=null)Surface(shape=RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.primaryContainer){
             Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically){
-                Text("حالة السداد",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+                Text("حالة التحصيل",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
                 Text(paymentStatusText(pendingValue,pendingPaid),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.onPrimaryContainer)
             }
         }
-        Text("طريقة السداد", style = MaterialTheme.typography.labelLarge)
+        Text("طريقة التحصيل", style = MaterialTheme.typography.labelLarge)
         Row {
             PaymentMethod.entries.forEach { m ->
                 FilterChip(selected = method == m, onClick = { method = m }, label = { Text(when(m) {
@@ -1114,7 +1155,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 }) })
             }
         }
-        if (method != PaymentMethod.CASH) OutlinedTextField(reference, { reference = it }, label = { Text("رقم عملية السداد") },modifier=Modifier.fillMaxWidth().focusRequester(referenceFocus).cashEnter(nextNotes),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=if(showNotes)ImeAction.Next else ImeAction.Done),keyboardActions=cashKeyboardActions(nextNotes))
+        if (method != PaymentMethod.CASH) OutlinedTextField(reference, { reference = it }, label = { Text("رقم عملية التحصيل") },modifier=Modifier.fillMaxWidth().focusRequester(referenceFocus).cashEnter(nextNotes),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=if(showNotes)ImeAction.Next else ImeAction.Done),keyboardActions=cashKeyboardActions(nextNotes))
         TextButton(onClick={showNotes=!showNotes}){Text(if(showNotes)"إخفاء الملاحظات" else "+ ملاحظات (اختياري)")}
         if(showNotes)OutlinedTextField(notes,{notes=it},label={Text("الملاحظات")},modifier=Modifier.fillMaxWidth().focusRequester(notesFocus).cashEnter(finishInput),minLines=1,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=cashKeyboardActions(finishInput))
         val pendingPhotos=remember(sheetId,invoicePhotoRevision){pendingPhotoStore.list(sheetId)}
@@ -1147,7 +1188,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 val recorded=invoice.copy(customer = savedCustomer)
                 val promoted=pendingPhotoStore.promote(sheetId,recorded.id)
                 try{
-                    draftStore.save(CollectionDraft(sheet.copy(invoices=invoices.toList()+recorded),"","","","",method.name,"",""))
+                    draftStore.save(CollectionDraft(sheet.copy(invoices=invoices.toList()+recorded,remittances=emptyList()),"","","","",method.name,"",""))
                     invoices.add(recorded)
                     if(promoted)invoicePhotoRevision++
                 }catch(e:Exception){if(promoted)pendingPhotoStore.undoPromote(sheetId,recorded.id);throw e}
@@ -1177,7 +1218,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                     }
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(7.dp)){
                         CompactCashMetric("القيمة",cashMoney(invoice.amount),Modifier.weight(1f))
-                        CompactCashMetric("السداد",cashMoney(invoice.paid),Modifier.weight(1f),MaterialTheme.colorScheme.primary)
+                        CompactCashMetric("التحصيل",cashMoney(invoice.paid),Modifier.weight(1f),MaterialTheme.colorScheme.primary)
                         CompactCashMetric("المتبقي",cashMoney(invoice.amount-invoice.paid),Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -1202,10 +1243,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                     CashDivider()
                     invoice.payments.forEach { p -> Text(p.amount.toPlainString() + " — " + when(p.method) { PaymentMethod.CASH -> "نقدي"; PaymentMethod.FAWRY -> "فوري"; PaymentMethod.OTHER -> "أخرى" } + " " + p.reference) }
                     invoice.payments.forEach { p -> Row { TextButton(onClick = { editPayment = invoice.id to p }) { Text("تعديل دفعة " + p.amount.toPlainString()) }; TextButton(onClick = { pendingDelete = invoice.id to p.id }) { Text("حذف التحصيل نهائيًا",color=MaterialTheme.colorScheme.error) } } }
-                    TextButton(onClick = { additionalPayment = invoice.id }) { Text("إضافة دفعة سداد") }
+                    TextButton(onClick = { additionalPayment = invoice.id }) { Text("إضافة تحصيل") }
                     invoice.payments.filter { it.method == PaymentMethod.FAWRY }.forEach { payment ->
                         val receipts = remember(payment.id, receiptRevision) { receiptStore.list(payment.id) }
-                        Text("إيصالات فوري: " + receipts.size)
+                        Text(إيصالات التحصيل: " + receipts.size)
                         receipts.forEachIndexed { index, file -> TextButton(onClick = { previewFile = file }) { Text("معاينة إيصال " + (index+1)) } }
                         TextButton(onClick = {
                             runCatching { store.save(sheet) }.onSuccess {
@@ -1237,8 +1278,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }}
         }
         if(section == 1) {
-            PageHeading("الكشوف","سجل كشوف التوريد")
-            Button(onClick={startNewSheet()},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)){
+            PageHeading("الكشوف","سجل كشوف التحصيل والتوريدات")
+            CashTwoTabs("كشوف التحصيل","التوريدات",recordsTab){recordsTab=it}
+            if(recordsTab==0)Button(onClick={startNewSheet()},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)){
                 Icon(painterResource(R.drawable.ht_add),null,Modifier.size(20.dp));Spacer(Modifier.width(6.dp));Text("كشف جديد")
             }
         }
@@ -1278,18 +1320,23 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 if(cloudBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         }
-        if(section == 1) {
+        if(section == 1 && recordsTab==1){
+            val reads=remember(savedIds,syncRevision,deletionRevision,remittanceRevision){savedIds.map{runCatching{store.read(it)}}}
+            if(reads.any{it.isFailure})Text("تعذر قراءة بعض الكشوف؛ الإجماليات لا تشملها",color=MaterialTheme.colorScheme.error)
+            CashRemittanceSection(reads.mapNotNull{it.getOrNull()},::openSavedSheet,::openRemittance,{remitHistory=it.id})
+        }
+        if(section == 1 && recordsTab==0) {
             var sheetQuery by remember { mutableStateOf("") }
             OutlinedTextField(sheetQuery,{sheetQuery=it},placeholder={Text("بحث برقم الكشف أو التاريخ أو المندوب")},modifier=Modifier.fillMaxWidth(),singleLine=true,
                 leadingIcon={Icon(painterResource(R.drawable.ht_search),null)},shape=RoundedCornerShape(12.dp))
-            val reads=remember(savedIds,syncRevision,deletionRevision){savedIds.map{runCatching{store.read(it)}}}
+            val reads=remember(savedIds,syncRevision,deletionRevision,remittanceRevision){savedIds.map{runCatching{store.read(it)}}}
             if(reads.any{it.isFailure})Text("تعذر قراءة بعض الكشوف",color=MaterialTheme.colorScheme.error)
             val visible=reads.mapNotNull{it.getOrNull()}.filter{saved->sheetQuery.isBlank()||CatalogSearch.normalize(saved.number+" "+saved.date+" "+saved.agentName).contains(CatalogSearch.normalize(sheetQuery.trim()))}.sortedByDescending{it.date}
             SectionTitle("الكشوف المحفوظة ("+visible.size+")")
             if(visible.isEmpty())CashEmptyState(if(savedIds.isEmpty())"لا توجد كشوف محفوظة" else "لا توجد نتائج مطابقة","سجل التحصيل واحفظ الكشف ليظهر هنا.")
             visible.forEach{saved->key(saved.id){
                 val printAction:(()->Unit)?=if(saved.invoices.isNotEmpty()&&saved.agentName.isNotBlank()&&saved.agentCode.isNotBlank()) { {requestPrint(saved)} } else null
-                CashSavedSheetCard(saved, print=printAction, delete={deleteStep=1;deleteSheet=if(saved.id==sheetId)sheet else saved}){openSavedSheet(saved.id)}
+                CashSavedSheetCard(saved, print=printAction, delete={deleteStep=1;deleteSheet=if(saved.id==sheetId)sheet else saved},remit={openRemittance(saved)},history={remitHistory=saved.id}){openSavedSheet(saved.id)}
             }}
         }
         }
@@ -1427,11 +1474,11 @@ private fun CashAboutScreen() {
     Column(Modifier.fillMaxWidth().padding(vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally) {
         Image(painterResource(R.drawable.ct_mark),"CashTracker",Modifier.size(104.dp),contentScale=ContentScale.Fit)
         Text("CashTracker",style=MaterialTheme.typography.headlineMedium,fontWeight=androidx.compose.ui.text.font.FontWeight.Bold)
-        Text("إدارة التحصيل وكشوف التوريد",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("إدارة التحصيل والتوريد",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
     FormGroup("معلومات التطبيق") {
         DetailLine("الإصدار",version.ifBlank { "—" })
-        Text("مساعد المندوب لتسجيل العملاء والفواتير والمدفوعات، ومتابعة الأرصدة وتجهيز كشوف توريد النقدية للطباعة.")
+        Text("مساعد المندوب لتسجيل العملاء والفواتير والمدفوعات، ومتابعة الأرصدة وتجهيز كشوف التحصيل والتوريدات للطباعة.")
     }
     FormGroup("الخصوصية والدعم") {
         SettingsRow("سياسة الخصوصية",R.drawable.ht_info){privacy=true}

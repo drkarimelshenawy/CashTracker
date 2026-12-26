@@ -7,7 +7,7 @@ internal object CashPdfExportPolicy {
     const val FILE_KIND="collectionPdfV1"
     const val MIME="application/pdf"
     const val SYNC_KIND="collectionPdfSyncV1"
-    private const val RENDER_VERSION="mediterraneo-form-v1"
+    private const val RENDER_VERSION="mediterraneo-form-v2"
     enum class ReportDecision { CREATE, UPDATE, UNCHANGED, CONFLICT }
     fun reportDecision(sourceHash:String,remote:List<Pair<String,Boolean>>):ReportDecision=when{
         remote.isEmpty()->ReportDecision.CREATE
