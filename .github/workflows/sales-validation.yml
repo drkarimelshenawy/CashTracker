@@ -37,4 +37,23 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: gradle :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.cashtracker.app.DailySalesStorageTest,com.cashtracker.app.DailySalesQuantityUiTest,com.cashtracker.app.CompanyRemittanceStorageTest,com.cashtracker.app.PermanentDeletionStorageTest --stacktrace
+          script: |
+            gradle :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.cashtracker.app.DailySalesStorageTest,com.cashtracker.app.DailySalesQuantityUiTest,com.cashtracker.app.CompanyRemittanceStorageTest,com.cashtracker.app.PermanentDeletionStorageTest --stacktrace
+            adb pull /data/local/tmp/ct-sales-preview.pdf sales-preview.pdf
+            test -s sales-preview.pdf
+            adb shell rm /data/local/tmp/ct-sales-preview.pdf
+      - name: Retain sample sales PDF only
+        uses: actions/upload-artifact@v4
+        with:
+          name: CashTracker-Sales-PDF-Preview
+          path: sales-preview.pdf
+          if-no-files-found: error
+          retention-days: 3
+      - name: Preserve PDF sample in logs if artifact quota prevents upload
+        if: failure()
+        run: |
+          if test -s sales-preview.pdf; then
+            echo 'CT_SALES_PREVIEW_BASE64_BEGIN'
+            gzip -c sales-preview.pdf | base64 -w 120
+            echo 'CT_SALES_PREVIEW_BASE64_END'
+          fi

@@ -65,4 +65,33 @@ class DailySalesStorageTest {
         val invalid="اسم الصنف,الوحدة\nأرز,بالتة\n"
         assertTrue(runCatching{DailySalesImport.products(ByteArrayInputStream(invalid.toByteArray()))}.isFailure)
     }
+    @Test fun renderPrivatePreviewOfTheTwoPageSalesForm(){
+        val base=InstrumentationRegistry.getInstrumentation().targetContext
+        val rows=DailySalesCatalog.companyTemplate().mapIndexed{i,p->
+            val q=when {
+                i%11==0 && p.allowsFractions()->18
+                i%13==0 && p.allowsFractions()->3
+                i%9==0 && !p.allowsFractions()->12
+                else->0
+            }
+            SalesReportRow(p,q)
+        }
+        val report=DailySalesReport("مندوب تجريبي","100",LocalDate.of(2026,12,26),rows,null)
+        val pdf=File(base.cacheDir,"sales-preview.pdf")
+        pdf.outputStream().use{DailySalesPdf.write(base,report,it)}
+        android.graphics.pdf.PdfRenderer(android.os.ParcelFileDescriptor.open(pdf,android.os.ParcelFileDescriptor.MODE_READ_ONLY)).use{renderer->
+            assertEquals(2,renderer.pageCount)
+            repeat(renderer.pageCount){i->renderer.openPage(i).use{page->
+                assertEquals(595,page.width);assertEquals(842,page.height)
+                val image=android.graphics.Bitmap.createBitmap(page.width,page.height,android.graphics.Bitmap.Config.ARGB_8888)
+                page.render(image,null,null,android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                image.recycle()
+            }}
+        }
+        // The runner may uninstall the tested APK after instrumentation.
+        // Copy ONLY this generated fictitious sample to shell-owned temp space.
+        val pipe=InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommandRw("cat > /data/local/tmp/ct-sales-preview.pdf")
+        android.os.ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use{out->pdf.inputStream().use{it.copyTo(out)}}
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(pipe[0]).use{it.readBytes()}
+    }
 }

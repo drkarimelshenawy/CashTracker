@@ -59,35 +59,56 @@ internal object DailySalesPdf {
                     canvas.save();canvas.clipRect(left,top,left+width,top+height)
                     canvas.translate(left,top+(height-l.height)/2);l.draw(canvas);canvas.restore()
                 }
-                val xs=floatArrayOf(24f,310f,375f,482f,571f)
-                drawText("Daily Sales Report",24f,20f,547f,22f,false,true,14f)
-                drawText("Sales Rep: "+report.agentName,27f,45f,320f,18f,true)
-                drawText("Code: "+report.agentCode,352f,45f,216f,18f,true)
-                drawText("Date: "+report.date,27f,64f,330f,18f,false)
-                drawText("${index+1} / ${pages.size}",495f,64f,72f,18f,false)
-                var y=87f;val h=14.6f
-                fun header(){
-                    canvas.drawRect(xs.first(),y,xs.last(),y+h,Paint().apply{color=Color.rgb(237,237,237)})
-                    listOf("Item name","Unit","Case configuration","Sales").forEachIndexed{i,t->drawText(t,xs[i]+2,y,xs[i+1]-xs[i]-4,h,false,true,8.5f)}
-                    canvas.drawLine(xs.first(),y,xs.last(),y,line);y+=h
+                // Match the supplied paper: four left-to-right columns, plain grid,
+                // Sales Rep / Date header on the first sheet, no decorative title.
+                val xs=floatArrayOf(24f,309f,371f,486f,571f)
+                var y=if(index==0)66f else 24f
+                if(index==0){
+                    val top=24f;val mid=45f
+                    canvas.drawRect(xs.first(),top,xs.last(),y,line.apply{style=Paint.Style.STROKE})
+                    line.style=Paint.Style.FILL
+                    canvas.drawLine(xs[1],top,xs[1],y,line)
+                    canvas.drawLine(xs.first(),mid,xs[1],mid,line)
+                    drawText("Sales Rep :",xs.first()+2,top+1,72f,19f,false,false,10f)
+                    drawText(report.agentName,xs.first()+78,top+1,xs[1]-xs.first()-82,19f,true,false,10f)
+                    drawText("Date :",xs.first()+2,mid+1,62f,19f,false,false,10f)
+                    drawText(report.date.toString(),xs.first()+70,mid+1,xs[1]-xs.first()-74,19f,false,false,10f)
+                    drawText(report.agentCode,xs[1]+5,top+2,xs.last()-xs[1]-10,y-top-4,false,true,12f)
+                }
+                val h=if(index==0)15.1f else 16.2f
+                fun borders(merged:Boolean=false){
+                    canvas.drawLine(xs.first(),y,xs.last(),y,line)
+                    val columns=if(merged)listOf(xs[0],xs[3],xs[4]) else xs.toList()
+                    columns.forEach{canvas.drawLine(it,y,it,y+h,line)}
+                }
+                fun header(group:String){
+                    val rice=group=="الأرز"
+                    borders(rice)
+                    canvas.drawRect(xs.first()+.4f,y+.4f,xs.last()-.4f,y+h-.4f,Paint().apply{color=Color.rgb(242,242,242)})
+                    if(rice){
+                        drawText("الأرز",xs[0]+2,y,xs[3]-xs[0]-4,h,true,true,10f)
+                        drawText("Sales",xs[3]+2,y,xs[4]-xs[3]-4,h,false,true,9f)
+                        canvas.drawLine(xs[3],y,xs[3],y+h,line)
+                    }else{
+                        listOf("Item name","Unit","Case configuration","Sales").forEachIndexed{i,t->drawText(t,xs[i]+2,y,xs[i+1]-xs[i]-4,h,false,true,9f)}
+                        xs.drop(1).dropLast(1).forEach{canvas.drawLine(it,y,it,y+h,line)}
+                    }
+                    y+=h
                 }
                 rows.forEach { row -> when(row){
-                    is Row.Header->{
-                        header()
-                        // Keep the original repeating four-column headings.
-                    }
+                    is Row.Header->header(row.group)
                     is Row.Item->{
-                        canvas.drawLine(xs.first(),y,xs.last(),y,line)
+                        borders()
                         val item=row.row;val p=item.product
                         listOf(p.name,p.unit().label,p.caseConfiguration,if(item.quarters==0)"" else DailySalesPolicy.decimal(item.quarters)).forEachIndexed{i,t->
-                            drawText(t,xs[i]+3,y,xs[i+1]-xs[i]-6,h,i!=3,false,9.2f)
+                            drawText(t,xs[i]+3,y,xs[i+1]-xs[i]-6,h,i!=3,false,10f)
                         }
                         y+=h
                     }
                 }}
-                if(rows.isEmpty())header()
+                if(rows.isEmpty())header("")
                 canvas.drawLine(xs.first(),y,xs.last(),y,line)
-                xs.forEach{canvas.drawLine(it,87f,it,y,line)}
+                drawText("${index+1} / ${pages.size}",493f,824f,78f,13f,false,false,8f)
                 document.finishPage(page)
             }
             document.writeTo(output)
