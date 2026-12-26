@@ -15,10 +15,11 @@ internal data class DeletedIds(
     val sheets:Set<String> = emptySet(),
     val invoices:Set<String> = emptySet(),
     val payments:Set<String> = emptySet(),
-    val affectedSheets:Set<String> = emptySet()
+    val affectedSheets:Set<String> = emptySet(),
+    val catalogCustomers:Set<String> = emptySet()
 ) {
-    init { require((sheets+invoices+payments+affectedSheets).all{CashPdfExportPolicy.validSheetId(it)}) }
-    operator fun plus(other:DeletedIds)=DeletedIds(sheets+other.sheets,invoices+other.invoices,payments+other.payments,affectedSheets+other.affectedSheets)
+    init { require((sheets+invoices+payments+affectedSheets+catalogCustomers).all{CashPdfExportPolicy.validSheetId(it)}) }
+    operator fun plus(other:DeletedIds)=DeletedIds(sheets+other.sheets,invoices+other.invoices,payments+other.payments,affectedSheets+other.affectedSheets,catalogCustomers+other.catalogCustomers)
     fun filter(sheet:CollectionSheet):CollectionSheet? = if(sheet.id in sheets)null else sheet.copy(
         invoices=sheet.invoices.filterNot{it.id in invoices}.map{it.copy(payments=it.payments.filterNot{p->p.id in payments})},remittances=sheet.remittances.filterNot{it.id in payments})
     fun descendants(sheet:CollectionSheet):DeletedIds {
@@ -26,7 +27,7 @@ internal data class DeletedIds(
         return copy(invoices=invoices+removed.map{it.id},payments=payments+removed.flatMap{it.payments}.map{it.id}+(if(sheet.id in sheets)sheet.remittances.map{it.id}else emptyList()))
     }
     fun json()=JSONObject().put("schema",1).put("sheets",JSONArray(sheets.sorted())).put("invoices",JSONArray(invoices.sorted()))
-        .put("payments",JSONArray(payments.sorted())).put("affectedSheets",JSONArray(affectedSheets.sorted()))
+        .put("payments",JSONArray(payments.sorted())).put("affectedSheets",JSONArray(affectedSheets.sorted())).apply{if(catalogCustomers.isNotEmpty())put("catalogCustomers",JSONArray(catalogCustomers.sorted()))}
     companion object {
         fun parse(j:JSONObject):DeletedIds {
             require(j.getInt("schema")==1)
@@ -34,7 +35,7 @@ internal data class DeletedIds(
                 val a=j.getJSONArray(key);require(a.length()<=300000)
                 return (0 until a.length()).map{a.getString(it).also{id->require(CashPdfExportPolicy.validSheetId(id))}}.toSet()
             }
-            return DeletedIds(ids("sheets"),ids("invoices"),ids("payments"),ids("affectedSheets"))
+            return DeletedIds(ids("sheets"),ids("invoices"),ids("payments"),ids("affectedSheets"),if(j.has("catalogCustomers"))ids("catalogCustomers")else emptySet())
         }
     }
 }
@@ -59,6 +60,22 @@ internal object PermanentDeletion {
         catch(e:Exception){atomic.failWrite(out);throw e}
     }
     private fun remove(f:File){if(f.exists())check(f.deleteRecursively())}
+    internal fun filterCatalog(a:JSONArray,ids:DeletedIds):JSONArray=JSONArray().apply{
+        for(i in 0 until a.length()){val j=a.getJSONObject(i);if(j.getString("id") !in ids.catalogCustomers)put(j)}
+    }
+    private fun scrubCatalog(root:File,ids:DeletedIds){
+        if(ids.catalogCustomers.isEmpty())return
+        val file=File(root,"customers.json")
+        val atomic=AtomicFile(file)
+        val before=try{JSONArray(String(atomic.readFully(),Charsets.UTF_8))}catch(_:java.io.FileNotFoundException){return}
+        val after=filterCatalog(before,ids)
+        if(before.length()!=after.length()){
+            val out=atomic.startWrite()
+            try{out.write(after.toString().toByteArray(Charsets.UTF_8));atomic.finishWrite(out)}
+            catch(e:Exception){atomic.failWrite(out);throw e}
+            remove(File(file.path+".bak"));remove(File(file.path+".new"))
+        }
+    }
     /** Idempotent: the marker is committed before removal, so interruption cannot restore records. */
     fun scrub(root:File,ids:DeletedIds=read(root)) {
         if(ids==DeletedIds())return
@@ -88,6 +105,7 @@ internal object PermanentDeletion {
             if(filtered==null){AtomicFile(draftFile).delete();remove(File(draftFile.path+".bak"));remove(File(draftFile.path+".new"));check(!draftFile.exists())}
             else if(filtered!=original){write(draftFile,draft.put("sheet",CollectionStore.encode(filtered)));remove(File(draftFile.path+".bak"));remove(File(draftFile.path+".new"))}
         }
+        scrubCatalog(root,expanded)
         expanded.payments.forEach{remove(File(root,"receipts/$it"))}
         expanded.invoices.forEach{remove(File(root,"invoice-photos/$it"))}
         expanded.sheets.forEach{remove(File(root,"pending-invoice-photos/$it"))}
@@ -113,7 +131,10 @@ internal object PermanentDeletion {
                                 val n=entry.name;val parts=n.split('/')
                                 if(parts.size>=3&&((parts[0]=="receipts"&&parts[1] in expanded.payments)||(parts[0]=="invoice-photos"&&parts[1] in expanded.invoices)))return@entryLoop
                                 val j=records[n]
-                                if(j!=null){
+                                if(n=="customers.json"&&expanded.catalogCustomers.isNotEmpty()){
+                                    val before=input.getInputStream(entry).use{JSONArray(it.bufferedReader().readText())}
+                                    out.putNextEntry(ZipEntry(n));out.write(filterCatalog(before,expanded).toString().toByteArray(Charsets.UTF_8));out.closeEntry()
+                                }else if(j!=null){
                                     val draft=n=="active-draft.json";val s=CollectionStore.decode(if(draft)j.getJSONObject("sheet")else j)
                                     val filtered=expanded.filter(s)?:return@entryLoop
                                     out.putNextEntry(ZipEntry(n));out.write((if(draft)j.put("sheet",CollectionStore.encode(filtered))else CollectionStore.encode(filtered)).toString().toByteArray(Charsets.UTF_8));out.closeEntry()
@@ -129,6 +150,12 @@ internal object PermanentDeletion {
         }
     }
     fun recover(c:Context)=synchronized(CashDataLock.lock){scrub(c.filesDir);scrubArchives(c.filesDir)}
+    fun removeCustomerFromCatalog(c:Context,id:String)=synchronized(CashDataLock.lock){
+        CashSyncArchive.recover(c)
+        val marker=read(c.filesDir)+DeletedIds(catalogCustomers=setOf(id))
+        persist(c.filesDir,marker);scrub(c.filesDir,marker);scrubArchives(c.filesDir)
+        runCatching{CashSyncPrefs.queue(c)}
+    }
     /** Payment markers also identify company receipt owners; never retain the deleted amount/image. */
     fun deleteRemittance(c:Context,sheet:CollectionSheet,id:String)=synchronized(CashDataLock.lock){
         require(sheet.remittances.any{it.id==id})

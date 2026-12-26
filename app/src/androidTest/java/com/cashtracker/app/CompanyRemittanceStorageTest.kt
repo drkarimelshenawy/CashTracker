@@ -93,4 +93,30 @@ class CompanyRemittanceStorageTest {
             }finally{a.recycle();b.recycle();c.recycle()}
         }finally{root.deleteRecursively()}
     }
+
+    @Test fun catalogDeletionDoesNotChangeAnyFinancialRecordOrBringBackOldDirectoryEntry(){
+        val base=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=File(base.cacheDir,"catalog-delete-test-"+UUID.randomUUID()).apply{mkdirs()}
+        val context=object:ContextWrapper(base){
+            override fun getFilesDir()=File(root,"files").apply{mkdirs()}
+            override fun getCacheDir()=File(root,"cache").apply{mkdirs()}
+        }
+        try{
+            val catalog=CustomerStore(context)
+            val deleted=catalog.add("عميل 1");val other=catalog.add("عميل 2")
+            val invoice=Invoice(customer=deleted,number="1",amount=BigDecimal("300"),payments=listOf(Payment(amount=BigDecimal("200"),method=PaymentMethod.CASH)))
+            val sheet=CollectionSheet(number="8",agentName="مندوب",agentCode="1",date=LocalDate.now(),invoices=listOf(invoice))
+            val store=CollectionStore(context);store.save(sheet)
+            val oldZip=java.io.ByteArrayOutputStream().also{BackupExport.write(context,it)}.toByteArray()
+            val before=File(context.filesDir,"collections/"+sheet.id+".json").readBytes()
+            catalog.removeFromCatalog(deleted.id)
+            assertEquals(listOf(other),catalog.read())
+            assertEquals(sheet,store.read(sheet.id))
+            assertArrayEquals(before,File(context.filesDir,"collections/"+sheet.id+".json").readBytes())
+            assertTrue(deleted.id in PermanentDeletion.read(context.filesDir).catalogCustomers)
+            BackupRestore.restore(context,java.io.ByteArrayInputStream(oldZip))
+            assertEquals(listOf(other),catalog.read())
+            assertEquals(sheet,store.read(sheet.id))
+        }finally{root.deleteRecursively()}
+    }
 }

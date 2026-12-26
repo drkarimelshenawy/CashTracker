@@ -59,6 +59,8 @@ internal object CashSyncArchive {
         RemittanceReceiptValidation.validate(stage,sheets)
         val markers=PermanentDeletion.read(stage)
         require(sheets.all{markers.filter(it)==it})
+        val customers=File(stage,"customers.json")
+        if(customers.exists()){val a=JSONArray(customers.readText());require(PermanentDeletion.filterCatalog(a,markers).length()==a.length())}
         require(files(stage).keys.none{n->val parts=n.split('/');parts.size>=3&&((parts[0]=="receipts"&&parts[1] in markers.payments)||(parts[0]=="invoice-photos"&&parts[1] in markers.invoices))})
         val numbers=sheets.map{collectionNumberKey(it.number)}.filter{it.isNotBlank()};require(numbers.size==numbers.distinct().size)
     }

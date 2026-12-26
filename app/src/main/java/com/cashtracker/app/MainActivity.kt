@@ -1014,6 +1014,15 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             }else{
                 PageHeading("العملاء","دليل العملاء المسجلين")
                 var addingCustomer by remember{mutableStateOf(false)}
+                var customerToDelete by remember{mutableStateOf<Customer?>(null)}
+                customerToDelete?.let{target->AlertDialog(onDismissRequest={customerToDelete=null},title={Text("حذف العميل من الدليل؟")},text={Text("إزالة «"+target.name+"» من قائمة العملاء والاختيار فقط. لن تُحذف أو تتغير أي فاتورة أو مبلغ تحصيل أو رصيد سابق.")},
+                    confirmButton={TextButton(onClick={
+                        runCatching{customerStore.removeFromCatalog(target.id)}.onSuccess{
+                            customers=customerStore.read()
+                            if(customer==target.name&&number.isBlank()&&amount.isBlank()&&paid.isBlank()&&notes.isBlank()&&reference.isBlank())customer=""
+                            customerToDelete=null;notice="تم حذف العميل من الدليل فقط"
+                        }.onFailure{notice="تعذر إكمال الحذف من الدليل"}
+                    }){Text("حذف",color=MaterialTheme.colorScheme.error)}},dismissButton={TextButton(onClick={customerToDelete=null}){Text("إلغاء")}})}
                 var newCustomer by remember{mutableStateOf("")}
                 Button(onClick={newCustomer="";addingCustomer=true},modifier=Modifier.fillMaxWidth().heightIn(min=46.dp),shape=RoundedCornerShape(12.dp)){
                     Icon(painterResource(R.drawable.ht_add),null,Modifier.size(20.dp));Spacer(Modifier.width(6.dp));Text("إضافة عميل")
@@ -1033,6 +1042,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                         Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                             CashIconTile(R.drawable.ht_people)
                             Column(Modifier.weight(1f)){Text(item.name,style=MaterialTheme.typography.titleMedium);if(item.code.isNotBlank())Text(item.code,style=MaterialTheme.typography.bodySmall)}
+                            TextButton(onClick={customerToDelete=item},contentPadding=PaddingValues(horizontal=4.dp)){Text("حذف",color=MaterialTheme.colorScheme.error)}
                             Text("‹")
                         }
                     }
@@ -1246,7 +1256,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                     TextButton(onClick = { additionalPayment = invoice.id }) { Text("إضافة تحصيل") }
                     invoice.payments.filter { it.method == PaymentMethod.FAWRY }.forEach { payment ->
                         val receipts = remember(payment.id, receiptRevision) { receiptStore.list(payment.id) }
-                        Text(إيصالات التحصيل: " + receipts.size)
+                        Text("إيصالات التحصيل: " + receipts.size)
                         receipts.forEachIndexed { index, file -> TextButton(onClick = { previewFile = file }) { Text("معاينة إيصال " + (index+1)) } }
                         TextButton(onClick = {
                             runCatching { store.save(sheet) }.onSuccess {

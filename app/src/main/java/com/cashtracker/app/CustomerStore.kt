@@ -11,9 +11,14 @@ class CustomerStore(private val context: Context) {
     @Synchronized fun read(): List<Customer> {
         val bytes = try { file.readFully() } catch (e: java.io.FileNotFoundException) { return emptyList() }
         val a = JSONArray(String(bytes, Charsets.UTF_8))
+        val deleted=PermanentDeletion.read(context.filesDir).catalogCustomers
         return (0 until a.length()).map { n -> val j = a.getJSONObject(n)
             Customer(j.getString("id"), j.getString("name"), j.getString("code"))
-        }
+        }.filterNot{it.id in deleted}
+    }
+    @Synchronized fun removeFromCatalog(id:String)=synchronized(CashDataLock.lock){
+        require(read().any{it.id==id})
+        PermanentDeletion.removeCustomerFromCatalog(context,id)
     }
     @Synchronized fun add(name: String): Customer = synchronized(CashDataLock.lock) {
         val old = read()
