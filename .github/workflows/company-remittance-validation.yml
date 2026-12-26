@@ -37,4 +37,4 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: gradle :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.cashtracker.app.CompanyRemittanceStorageTest,com.cashtracker.app.PermanentDeletionStorageTest --stacktrace
+          script: gradle :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.cashtracker.app.CompanyRemittanceStorageTest,com.cashtracker.app.PermanentDeletionStorageTest,com.cashtracker.app.LaunchAndNotificationAuditTest#postUpdateNoticeWaitsForHomeAndAcknowledgesOnce,com.cashtracker.app.LaunchAndNotificationAuditTest#compactAnnouncementPreviewAndDetails --stacktrace

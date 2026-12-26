@@ -68,6 +68,8 @@ internal class CashUpdateSession(private val activity:Activity,private val scope
                     return@launch
                 }
                 val next=requireNotNull(current)
+                // Best effort only: cache upcoming exact-build metadata for an offline in-place upgrade.
+                scope.launch(Dispatchers.IO){runCatching{PostUpdateStore(activity.applicationContext).fetch(next.release.versionCode)}}
                 if(release!=next){dropFile();bytes.value=Transfer(0,next.release.size)}
                 // Foreground detection also posts one system notification, as explicitly requested.
                 // The same persisted build dedup is used by FCM reception and this UI path.

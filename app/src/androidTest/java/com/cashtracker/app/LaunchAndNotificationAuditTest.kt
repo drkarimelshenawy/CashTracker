@@ -258,6 +258,43 @@ class LaunchAndNotificationAuditTest {
         }
     }
 
+    @Test fun postUpdateNoticeWaitsForHomeAndAcknowledgesOnce(){
+        val fixture=object:PostUpdateSource{
+            @Volatile var pendingVersion=10L
+            override fun observeInstall()=pendingVersion
+            override fun pending()=pendingVersion
+            override fun acknowledge(code:Long):Boolean{
+                if(code!=pendingVersion)return false
+                pendingVersion=0;return true
+            }
+            override fun cached(code:Long)=PostUpdateNotice(code,"1.0.9",true,"محتوى تحديث تجريبي",false)
+            override fun fetch(code:Long):PostUpdateNotice?=null
+        }
+        ActivityScenario.launch(MainActivity::class.java).use{scenario->
+            scenario.onActivity{activity->activity.setContent{
+                MaterialTheme(colorScheme=cashColors(false)){
+                    var home by remember{mutableStateOf(false)}
+                    Column(Modifier.fillMaxSize().safeDrawingPadding()){
+                        Text(if(home)"الرئيسية التجريبية" else "صفحة الإعداد التجريبية")
+                        Button(onClick={home=!home}){Text("تبديل الصفحة")}
+                        CashPostUpdatePopup(home,{},fixture)
+                    }
+                }
+            }}
+            awaitText("صفحة الإعداد التجريبية")
+            compose.onNodeWithText("الجديد في هذا التحديث").assertDoesNotExist()
+            compose.onNodeWithText("تبديل الصفحة").performClick()
+            awaitText("الجديد في هذا التحديث")
+            compose.onNodeWithText("محتوى تحديث تجريبي").assertExists()
+            compose.onNodeWithText("تم").performClick()
+            assertEquals(0L,fixture.pending())
+            compose.onNodeWithText("تبديل الصفحة").performClick()
+            compose.onNodeWithText("تبديل الصفحة").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText("الجديد في هذا التحديث").assertDoesNotExist()
+        }
+    }
+
     @Test fun optionalInvoicePhotoStagesThenMovesWithoutCreatingCollection(){
         val staged=ReceiptStore(c,invoicePhotos=true,staged=true)
         val final=ReceiptStore(c,invoicePhotos=true)

@@ -967,8 +967,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             Text("جارٍ حفظ PDF على Google Drive…",modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),style=MaterialTheme.typography.bodySmall)
         }
         Box(Modifier.weight(1f).fillMaxWidth()){
+        var postUpdateShowing by remember{mutableStateOf(false)}
+        CashPostUpdatePopup(eligible=foreground&&section==3&&!cloudBusy&&!showPrintPicker&&!showPrintOptions&&remitTarget==null&&remitHistory==null&&!keyboardVisible&&!updateSession.visible&&incoming==null,onVisibility={postUpdateShowing=it})
         CashNoticePopup(
-            eligible=foreground&&section in listOf(1,3,4,5,7)&&historyCustomer==null&&!cloudBusy&&!keyboardVisible&&!showPrintPicker&&!showPrintOptions&&remitTarget==null&&remitHistory==null&&!updateSession.visible&&incoming==null,
+            eligible=!postUpdateShowing&&foreground&&section in listOf(1,3,4,5,7)&&historyCustomer==null&&!cloudBusy&&!keyboardVisible&&!showPrintPicker&&!showPrintOptions&&remitTarget==null&&remitHistory==null&&!updateSession.visible&&incoming==null,
             onOpenInbox={section=10},
             onOpenUpdate={code->section=9;updateSession.check(true,code)}
         )
@@ -1490,24 +1492,37 @@ private fun CashAboutScreen() {
         runCatching { context.packageManager.getPackageInfo(context.packageName,0).versionName.orEmpty() }.getOrDefault("")
     }
     var privacy by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-        Image(painterResource(R.drawable.ct_mark),"CashTracker",Modifier.size(104.dp),contentScale=ContentScale.Fit)
-        Text("CashTracker",style=MaterialTheme.typography.headlineMedium,fontWeight=androidx.compose.ui.text.font.FontWeight.Bold)
-        Text("إدارة التحصيل والتوريد",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                Image(painterResource(R.drawable.ct_mark),"CashTracker",Modifier.size(64.dp),contentScale=ContentScale.Fit)
+                Column(Modifier.weight(1f)){
+                    Text("CashTracker",style=MaterialTheme.typography.titleLarge,fontWeight=androidx.compose.ui.text.font.FontWeight.Bold)
+                    Text("الإصدار "+version.ifBlank{"—"},style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text("إدارة تحصيل العملاء والتوريد للشركة، ومتابعة الأرصدة وطباعة الكشوف.",style=MaterialTheme.typography.bodySmall)
+        }
     }
-    FormGroup("معلومات التطبيق") {
-        DetailLine("الإصدار",version.ifBlank { "—" })
-        Text("مساعد المندوب لتسجيل العملاء والفواتير والمدفوعات، ومتابعة الأرصدة وتجهيز كشوف التحصيل والتوريدات للطباعة.")
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+        Column(Modifier.padding(horizontal=12.dp,vertical=6.dp)){
+            TextButton(onClick={privacy=true},modifier=Modifier.fillMaxWidth(),contentPadding=PaddingValues(vertical=4.dp)){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Icon(painterResource(R.drawable.ht_info),null,Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp));Text("سياسة الخصوصية",Modifier.weight(1f));Text("‹")
+                }
+            }
+            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+            DetailLine("الدعم الفني","AppCore.web@gmail.com")
+        }
     }
-    FormGroup("الخصوصية والدعم") {
-        SettingsRow("سياسة الخصوصية",R.drawable.ht_info){privacy=true}
-        CashDivider()
-        DetailLine("الدعم الفني","AppCore.web@gmail.com")
-    }
-    FormGroup("التطوير") {
-        Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
-            Text("Developed by K.A",style=MaterialTheme.typography.titleMedium)
-            Image(painterResource(if(dark) R.drawable.ka_dark else R.drawable.ka_light),"K.A",Modifier.fillMaxWidth().height(112.dp),contentScale=ContentScale.Fit)
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+        Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+            Image(painterResource(if(dark) R.drawable.ka_dark else R.drawable.ka_light),"K.A",Modifier.size(76.dp),contentScale=ContentScale.Fit)
+            Column(Modifier.weight(1f)){
+                Text("التطوير",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Developed by K.A",style=MaterialTheme.typography.titleMedium)
+            }
         }
     }
     if(privacy) AlertDialog(

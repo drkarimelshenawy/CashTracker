@@ -91,7 +91,7 @@ internal class CashBulletinClient(context:Context){
     }
 }
 
-/** Fixed single-line announcement directly below the home header. Only overflowing text loops. */
+/** Fixed single-line announcement directly below the home header. Always loop the line, including a short message. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable internal fun CashBulletinCard(bulletin:CashBulletin,cached:Boolean,onDismiss:()->Unit){
     var details by remember(bulletin.revision){mutableStateOf(false)}
@@ -104,11 +104,18 @@ internal class CashBulletinClient(context:Context){
             horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
             Icon(painterResource(R.drawable.ct_notification),contentDescription="إعلان",
                 modifier=Modifier.size(19.dp),tint=MaterialTheme.colorScheme.onPrimaryContainer)
-            Text(line,modifier=Modifier.weight(1f)
-                .clickable(onClickLabel="عرض تفاصيل الإعلان"){details=true}
-                .basicMarquee(iterations=Int.MAX_VALUE,repeatDelayMillis=0,initialDelayMillis=700,velocity=32.dp),
-                style=MaterialTheme.typography.bodySmall,maxLines=1,softWrap=false,overflow=TextOverflow.Clip,
-                color=MaterialTheme.colorScheme.onPrimaryContainer)
+            BoxWithConstraints(Modifier.weight(1f).clickable(onClickLabel="عرض تفاصيل الإعلان"){details=true}){
+                // The viewport-sized spacer makes even a one-word announcement overflow
+                // the marquee's measured child. The dismiss control remains outside it.
+                val viewport=maxWidth
+                Row(Modifier.fillMaxWidth().basicMarquee(iterations=Int.MAX_VALUE,repeatDelayMillis=0,
+                    initialDelayMillis=0,spacing=androidx.compose.foundation.MarqueeSpacing(0.dp),velocity=32.dp),
+                    verticalAlignment=Alignment.CenterVertically){
+                    Text(line,style=MaterialTheme.typography.bodySmall,maxLines=1,softWrap=false,
+                        overflow=TextOverflow.Clip,color=MaterialTheme.colorScheme.onPrimaryContainer)
+                    Spacer(Modifier.width(viewport))
+                }
+            }
             IconButton(onClick=onDismiss,modifier=Modifier.semantics{contentDescription="إغلاق الإعلان"}){
                 Text("×",style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.onPrimaryContainer)
             }
