@@ -112,6 +112,26 @@ class MainActivity : ComponentActivity() {
                                 kotlinx.coroutines.delay(1000L)
                             }
                         }
+                        // Independent, low-frequency read-only status checks. Local expiration still
+                        // closes protected operations even if the network request is slow or unavailable.
+                        LaunchedEffect(accountKey,onboarding,licenseActive,isForeground,licenseRefresh){
+                            var backoff=60000L
+                            while(accountKey!=null&&!onboarding&&licenseActive&&isForeground){
+                                val result=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){CashLicenseRuntime.pollStatus(this@MainActivity)}
+                                if(result.confirmedDenial()){
+                                    licenseActive=false
+                                    CashSyncPrefs.pauseForAccountSwitch(this@MainActivity)
+                                    break
+                                }
+                                if(result==com.cashtracker.app.licensing.LicenseStatusContract.Outcome.ACTIVE){
+                                    backoff=60000L
+                                    kotlinx.coroutines.delay(kotlin.random.Random.nextLong(300000L,600001L))
+                                }else{
+                                    kotlinx.coroutines.delay(backoff+kotlin.random.Random.nextLong(0L,15001L))
+                                    backoff=(backoff*2).coerceAtMost(600000L)
+                                }
+                            }
+                        }
                         val workspace=remember(accountKey,onboarding,licenseActive){
                             if(accountKey==null||onboarding||vaultFailed||!licenseActive)null else runCatching{
                                 CashVault.open(this@MainActivity).also{CashSyncArchive.recover(it);PermanentDeletion.recover(it)}

@@ -70,6 +70,14 @@ public final class AndroidDeviceKey {
     public synchronized String deviceId()throws Exception{
         KeyStore s=store();privateKey(s,ALIAS);return hex(hash(s.getCertificate(ALIAS).getPublicKey().getEncoded()));
     }
+    /** Lightweight status proof uses the existing attested key only. No key generation or Play Integrity call. */
+    public synchronized JSONObject statusProof(String challenge,String expectedDeviceId)throws Exception{
+        if(challenge==null||!challenge.startsWith("appcore-licensing-status-v1:")||challenge.length()>8192)throw new IllegalArgumentException("status challenge");
+        KeyStore s=store();PrivateKey key=privateKey(s,ALIAS);
+        byte[] spki=s.getCertificate(ALIAS).getPublicKey().getEncoded();
+        if(!hex(hash(spki)).equals(expectedDeviceId))throw new IllegalStateException("device changed");
+        return new JSONObject().put("publicKey",b64(spki)).put("signature",sign(key,challenge.getBytes(StandardCharsets.UTF_8)));
+    }
     public synchronized JSONObject evidence(String challenge)throws Exception{
         if(challenge==null||!challenge.startsWith("appcore-licensing-v1:")||challenge.length()>512)throw new IllegalArgumentException("challenge");
         byte[] message=challenge.getBytes(StandardCharsets.UTF_8),challengeDigest=hash(message);

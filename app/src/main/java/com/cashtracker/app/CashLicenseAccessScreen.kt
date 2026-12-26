@@ -21,7 +21,14 @@ import kotlinx.coroutines.withContext
     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),contentAlignment=Alignment.Center){
         Column(verticalArrangement=Arrangement.spacedBy(12.dp),modifier=Modifier.fillMaxWidth()){
             Text("ترخيص CashTracker",style=MaterialTheme.typography.headlineSmall)
-            Text("يلزم ترخيص ساري لاستخدام وظائف التطبيق. بياناتك محفوظة.")
+            Text(when(CashLicenseRuntime.confirmedStatus(activity)){
+                com.cashtracker.app.licensing.LicenseStatusContract.Outcome.REVOKED->"تم إلغاء الترخيص. بياناتك محفوظة."
+                com.cashtracker.app.licensing.LicenseStatusContract.Outcome.SUSPENDED->"الترخيص موقوف مؤقتًا. بياناتك محفوظة."
+                com.cashtracker.app.licensing.LicenseStatusContract.Outcome.UPDATE_REQUIRED->"يلزم تحديث التطبيق للمتابعة. بياناتك محفوظة."
+                com.cashtracker.app.licensing.LicenseStatusContract.Outcome.EXPIRED,com.cashtracker.app.licensing.LicenseStatusContract.Outcome.RENEWAL_REQUIRED->"انتهت صلاحية الترخيص. بياناتك محفوظة."
+                com.cashtracker.app.licensing.LicenseStatusContract.Outcome.ACCOUNT_CHANGED,com.cashtracker.app.licensing.LicenseStatusContract.Outcome.DEVICE_RETIRED->"الترخيص غير مرتبط بهذا الحساب أو الجهاز. بياناتك محفوظة."
+                else->"يلزم ترخيص ساري لاستخدام وظائف التطبيق. بياناتك محفوظة."
+            })
             if(!ready)Text("خدمة التراخيص لم تُجهّز لهذا الإصدار بعد.",color=MaterialTheme.colorScheme.error)
             OutlinedTextField(code,{code=it.take(64)},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("كود التفعيل (إن وجد)")},enabled=!busy&&ready)
             Button(onClick={scope.launch{

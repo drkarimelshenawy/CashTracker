@@ -14,7 +14,7 @@ internal object CashLicenseRuntime {
     private val lock=Any()
     private data class Identity(val uid:String,val epoch:String)
     private data class Session(val identity:Identity,val storage:AndroidLeaseSupport,val gate:LeaseGate,
-        val device:AndroidDeviceKey,var deviceId:String?,var anchor:LeaseGate.Anchor?,var denied:Boolean=false)
+        val device:AndroidDeviceKey,var deviceId:String?,var anchor:LeaseGate.Anchor?,var denied:Boolean=false,var lastPoll:Long=-1,var statusInFlight:Boolean=false,var confirmedStatus:LicenseStatusContract.Outcome=LicenseStatusContract.Outcome.UNKNOWN)
     private var session:Session?=null
     private fun raw(c:Context)=if(c is CashVaultContext)c.baseContext else c
     fun configured()=BuildConfig.LICENSING_KID.isNotBlank()&&BuildConfig.LICENSING_SPKI.isNotBlank()
@@ -80,11 +80,46 @@ internal object CashLicenseRuntime {
             check(identity(context)==s.identity&&session===s){"account_changed"}
             s.deviceId=verifiedDeviceId
             check(s.gate.check(anchor,binding(s),s.storage.clock())==LeaseGate.Status.ACTIVE)
-            s.storage.save(anchor);s.anchor=anchor;s.denied=false
+            s.storage.save(anchor);s.anchor=anchor;s.denied=false;s.confirmedStatus=LicenseStatusContract.Outcome.UNKNOWN;s.lastPoll=-1
             runCatching{writeHint(context,s,checkNotNull(s.gate.boundLicenseId(anchor,binding(s))))}
         }
         return active(context)
     }
+    /** No renewal or new attestation. The server sees only an existing signed lease and
+     * a fresh proof of its persistent key. All failed HTTP/parse/transport attempts are UNKNOWN. */
+    fun pollStatus(c:Context):LicenseStatusContract.Outcome {
+        val context=raw(c)
+        val request=synchronized(lock){
+            val s=resolve(context)?:return LicenseStatusContract.Outcome.UNKNOWN
+            val anchor=s.anchor?:return LicenseStatusContract.Outcome.UNKNOWN
+            val now=android.os.SystemClock.elapsedRealtime()
+            if(s.denied||s.statusInFlight||(s.lastPoll>=0&&now-s.lastPoll<30000L))return LicenseStatusContract.Outcome.UNKNOWN
+            val snapshot=runCatching{s.gate.statusSnapshot(anchor,binding(s),s.storage.clock())}.getOrNull()?:return LicenseStatusContract.Outcome.UNKNOWN
+            s.statusInFlight=true;s.lastPoll=now
+            Triple(s,anchor,snapshot)
+        }
+        val (s,anchor,snapshot)=request
+        val outcome=try{
+            val account=GoogleAccountSession.current(context)?:error("google_account_required")
+            val token=GoogleAccountSession.registryIdentityToken(context,account.email,false)
+            val appCheck=CashAccountReporter.appCheckToken()
+            val api=LicenseApi(LicenseApi.EXPECTED_ENDPOINT,s.gate,s.storage,s.device,null)
+            api.checkStatus(snapshot,token,appCheck)
+        }catch(e:Exception){LicenseStatusContract.Outcome.UNKNOWN}
+        synchronized(lock){
+            s.statusInFlight=false
+            // A reply from an old account, old lease or replaced session is not authoritative.
+            if(identity(context)!=s.identity||session!==s||s.anchor!==anchor)return LicenseStatusContract.Outcome.UNKNOWN
+            if(outcome.confirmedDenial()){
+                s.confirmedStatus=outcome
+                // Set the in-memory denial before storage invalidation; no business data is touched.
+                runCatching{denyCurrent(s)}
+            } else if(outcome==LicenseStatusContract.Outcome.ACTIVE){s.confirmedStatus=outcome}
+            // ACTIVE proves only state; it does not refresh expiration, anchor, or lease.
+            return outcome
+        }
+    }
+    fun confirmedStatus(c:Context)=synchronized(lock){resolve(raw(c))?.confirmedStatus?:LicenseStatusContract.Outcome.UNKNOWN}
     fun clearForSignOut(c:Context){synchronized(lock){
         session?.let{it.denied=true;it.anchor=null};session=null
         AndroidLeaseSupport(raw(c)).clear()

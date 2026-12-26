@@ -73,6 +73,18 @@ public final class LeaseGate {
     public String boundLicenseId(Anchor anchor,Binding binding){
         try{return anchor==null?null:verify(anchor.token,binding).licenseId;}catch(Exception e){return null;}
     }
+    public static final class StatusSnapshot {
+        public final String token,licenseId,app,uid,deviceId;
+        public final long expiresAt,timestamp;
+        StatusSnapshot(String token,Claims claims,long timestamp){this.token=token;this.licenseId=claims.licenseId;this.app=claims.app;this.uid=claims.uid;this.deviceId=claims.deviceId;this.expiresAt=claims.expiresAt;this.timestamp=timestamp;}
+    }
+    /** Only a currently valid signed lease may make the lightweight check. Estimate server time from
+     * the signed issue time and the existing monotonic anchor, never the editable phone wall clock. */
+    public StatusSnapshot statusSnapshot(Anchor anchor,Binding binding,Clock now)throws Exception{
+        if(check(anchor,binding,now)!=Status.ACTIVE)throw new IllegalArgumentException("inactive lease");
+        Claims claims=verify(anchor.token,binding);
+        return new StatusSnapshot(anchor.token,claims,Math.addExact(claims.issuedAt,now.elapsed-anchor.requestElapsed));
+    }
     public Status check(Anchor anchor,Binding binding,Clock now){
         try{
             if(anchor==null||now==null||now.boot<0||now.boot!=anchor.boot||anchor.requestElapsed<0||now.elapsed<anchor.requestElapsed)return Status.RECHECK_REQUIRED;

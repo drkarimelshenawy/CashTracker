@@ -101,12 +101,12 @@ internal object GoogleAccountSession {
         return SignInResult(account,complete)
     }
     /** Uses the already verified, isolated Google session; tokens never enter local preferences. */
-    internal fun registryIdentityToken(c:Context,email:String):String {
+    internal fun registryIdentityToken(c:Context,email:String,forceRefresh:Boolean=true):String {
         check(AppCoreInstallation.configured() && current(c)?.email?.equals(email,true)==true)
         val user=requireNotNull(auth(c).currentUser)
         check(!user.isAnonymous && user.isEmailVerified && user.email?.equals(email,true)==true &&
             user.providerData.any{it.providerId=="google.com"})
-        val result=Tasks.await(user.getIdToken(true),20,TimeUnit.SECONDS)
+        val result=Tasks.await(user.getIdToken(forceRefresh),20,TimeUnit.SECONDS)
         check(result.claims["email_verified"]==true && current(c)?.email?.equals(email,true)==true)
         return requireNotNull(result.token).also{check(it.isNotBlank())}
     }

@@ -19,7 +19,7 @@ public final class LicenseApi {
     private final PlayIntegrityToken integrity;
     public LicenseApi(String endpoint,LeaseGate gate,AndroidLeaseSupport storage,AndroidDeviceKey device,PlayIntegrityToken integrity){
         if(!EXPECTED_ENDPOINT.equals(endpoint))throw new IllegalArgumentException("licensing endpoint unconfigured");
-        this.endpoint=endpoint;this.gate=gate;this.storage=storage;this.device=device;this.integrity=java.util.Objects.requireNonNull(integrity);
+        this.endpoint=endpoint;this.gate=gate;this.storage=storage;this.device=device;this.integrity=integrity;
     }
     public static final class HttpFailure extends Exception {
         public final int status; public final String code;
@@ -53,7 +53,18 @@ public final class LicenseApi {
         }finally{c.disconnect();}
     }
     /** Use one fresh challenge per attempt. Neither a cached lease nor old response can re-anchor time. */
+    public LicenseStatusContract.Outcome checkStatus(LeaseGate.StatusSnapshot snapshot,String googleToken,String appCheck)throws Exception{
+        String nonce=LicenseStatusContract.newNonce();
+        String challenge=LicenseStatusContract.challenge(snapshot,nonce);
+        JSONObject proof=device.statusProof(challenge,snapshot.deviceId)
+            .put("lease",snapshot.token).put("nonce",nonce).put("timestamp",snapshot.timestamp);
+        JSONObject response=post("status",proof,googleToken,appCheck);
+        // A status response must never carry a replacement authorization lease.
+        if(response.has("lease"))return LicenseStatusContract.Outcome.UNKNOWN;
+        return LicenseStatusContract.validate(snapshot,nonce,response.opt("confirmed"),response.opt("status"),response.opt("nonce"),response.opt("serverTime"),response.opt("leaseExpiresAt"));
+    }
     public synchronized LeaseGate.Anchor authorize(String action,String code,String licenseId,String uid,long version,String googleToken,String appCheck)throws Exception{
+        java.util.Objects.requireNonNull(integrity,"activation requires full attestation");
         if(!"activate".equals(action)&&!"renew".equals(action))throw new IllegalArgumentException("action");
         if(uid==null||uid.isEmpty()||version<1)throw new IllegalArgumentException("identity");
         JSONObject challenge=post("challenge",new JSONObject().put("version",version),googleToken,appCheck);
