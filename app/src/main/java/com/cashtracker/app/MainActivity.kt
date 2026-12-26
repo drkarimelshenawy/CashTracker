@@ -892,7 +892,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                 val recorded=invoice.copy(customer = savedCustomer)
                 val promoted=pendingPhotoStore.promote(sheetId,recorded.id)
                 try{
-                    draftStore.save(CollectionDraft(sheet.copy(invoices=invoices.toList()+recorded,remittances=emptyList()),"","","","",method.name,"",""))
+                    draftStore.save(CollectionDraft(sheet.copy(invoices=invoices.toList()+recorded,remittances=emptyList()),"","","","",PaymentMethod.CASH.name,"",""))
                     invoices.add(recorded)
                     if(promoted)invoicePhotoRevision++
                 }catch(e:Exception){if(promoted)pendingPhotoStore.undoPromote(sheetId,recorded.id);throw e}
