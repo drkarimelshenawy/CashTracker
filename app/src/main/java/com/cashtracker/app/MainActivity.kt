@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -1142,10 +1143,17 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     val keyboardVisible=WindowInsets.ime.getBottom(LocalDensity.current)>0
     val showAddFab=!cloudBusy&&!keyboardVisible&&section in listOf(1,3,4,5,7)&&historyCustomer==null
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-        if(section in listOf(0,1,7,13))CashWorkspaceHeader(when(section){0->if(recordsOnly)"تفاصيل الكشف" else "إضافة تحصيل";13->"المبيعات اليومية";7->"التقارير";else->"الكشوف"},::goBack,!cloudBusy)
-        else CompactCashHeader((if(section==0)agent else defaultAgent).ifBlank { googleAccount?.let{it.name.ifBlank{it.email}} ?: "الحساب" }, toggleAppearance, {if(!cloudBusy)section=11})
+        val workingTitle=when(section){
+            0->if(recordsOnly)"تفاصيل الكشف" else "إضافة تحصيل"
+            1->"الكشوف"
+            5->"الإعدادات"
+            7->"التقارير"
+            13->"المبيعات اليومية"
+            else->if(CashNavigationPolicy.isSubpage(section,historyCustomer!=null))subpage?.first else null
+        }
+        if(workingTitle!=null)CashWorkspaceHeader(workingTitle,::goBack,!cloudBusy)
+        else CompactCashHeader(defaultAgent.ifBlank { googleAccount?.let{it.name.ifBlank{it.email}} ?: "الحساب" }, toggleAppearance, {if(!cloudBusy)section=11})
         if(section==3)CashBulletinBanner(foreground)
-        if(subpage!=null&&section !in listOf(0,13)&&CashNavigationPolicy.isSubpage(section,historyCustomer!=null))CashSubpageHeader(subpage.first,subpage.second,::goBack,!cloudBusy)
         if(cloudBusy&&drivePdfRequest!=null){
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text("جارٍ حفظ PDF على Google Drive…",modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),style=MaterialTheme.typography.bodySmall)
@@ -1243,7 +1251,6 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             }
         }
         if(section == 5) {
-            PageHeading("الإعدادات","إدارة الحساب والتطبيق")
             CashAgentProfileCard(defaultAgent,defaultCode){section=8}
             SettingsGroup("إدارة البيانات"){
                 SettingsRow("دليل العملاء",R.drawable.ht_people){historyCustomer=null;section=4}
@@ -1759,14 +1766,17 @@ private fun CashWorkspaceHeader(title:String,onBack:()->Unit,enabled:Boolean){
     Surface(color=c.surface){
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=10.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
             Box(Modifier.size(36.dp).background(c.primaryContainer,RoundedCornerShape(8.dp)).clickable(enabled=enabled,role=Role.Button,onClick=onBack),contentAlignment=Alignment.Center){
-                Text("›",style=MaterialTheme.typography.headlineSmall,color=c.onPrimaryContainer,fontWeight=FontWeight.Bold)
+                Icon(painterResource(R.drawable.ct_back),contentDescription="رجوع",Modifier.size(22.dp),tint=c.onPrimaryContainer)
             }
-            Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium.copy(fontSize=17.sp),fontWeight=FontWeight.Bold,maxLines=1)
+            Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium.copy(fontSize=17.sp),fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr){
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){
                     Image(painterResource(R.drawable.ct_mark),"CashTracker",Modifier.size(27.dp))
-                    Text("Cash",style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold,color=c.onSurface)
-                    Text("Tracker",style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold,color=c.primary)
+                    val wordmark=androidx.compose.ui.text.buildAnnotatedString{
+                        append("Cash");pushStyle(androidx.compose.ui.text.SpanStyle(color=c.primary));append("Tracker");pop()
+                    }
+                    Text(wordmark,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold,color=c.onSurface,maxLines=1)
+
                 }
             }
         }
