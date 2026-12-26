@@ -59,6 +59,7 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging")
     implementation("androidx.core:core:1.16.0")
     implementation("com.google.android.gms:play-services-auth:22.0.0")
+    implementation("com.google.android.play:integrity:1.6.0")
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
@@ -74,3 +75,4 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+

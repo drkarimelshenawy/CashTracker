@@ -16,9 +16,10 @@ public final class LicenseApi {
     private final LeaseGate gate;
     private final AndroidLeaseSupport storage;
     private final AndroidDeviceKey device;
-    public LicenseApi(String endpoint,LeaseGate gate,AndroidLeaseSupport storage,AndroidDeviceKey device){
+    private final PlayIntegrityToken integrity;
+    public LicenseApi(String endpoint,LeaseGate gate,AndroidLeaseSupport storage,AndroidDeviceKey device,PlayIntegrityToken integrity){
         if(!EXPECTED_ENDPOINT.equals(endpoint))throw new IllegalArgumentException("licensing endpoint unconfigured");
-        this.endpoint=endpoint;this.gate=gate;this.storage=storage;this.device=device;
+        this.endpoint=endpoint;this.gate=gate;this.storage=storage;this.device=device;this.integrity=java.util.Objects.requireNonNull(integrity);
     }
     private JSONObject post(String action,JSONObject payload,String googleToken,String appCheck)throws Exception{
         if(googleToken==null||googleToken.isEmpty()||appCheck==null||appCheck.isEmpty())throw new IllegalArgumentException("verified tokens required");
@@ -47,6 +48,7 @@ public final class LicenseApi {
         String id=challenge.getString("id"),value=challenge.getString("challenge");
         if(!id.matches("[A-Za-z0-9_-]{32}")||!value.equals("appcore-licensing-v1:cashtracker:"+uid+":"+version+":"+id))throw new IllegalArgumentException("challenge mismatch");
         JSONObject request=device.evidence(value).put("challengeId",id);
+        request.getJSONObject("attestation").put("integrityToken",integrity.request(value,device.deviceId()));
         if("renew".equals(action)){if(licenseId==null||!licenseId.matches("[A-Za-z0-9_-]{32}"))throw new IllegalArgumentException("license ID");request.put("licenseId",licenseId);}
         else if(code!=null&&!code.isEmpty())request.put("code",code);
         LeaseGate.Binding binding=new LeaseGate.Binding("cashtracker",uid,device.deviceId(),version);
