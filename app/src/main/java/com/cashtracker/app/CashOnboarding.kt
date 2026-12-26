@@ -34,6 +34,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -88,6 +89,52 @@ internal object CashOnboardingPrefs {
     var settingsPending by rememberSaveable{mutableStateOf(false)}
     var representative by rememberSaveable{mutableStateOf(CashOnboardingPrefs.representativeName(activity))}
     var repCode by rememberSaveable{mutableStateOf(CashOnboardingPrefs.representativeCode(activity).let{if(isInvoiceDigits(it))invoiceDigits(it) else ""})}
+    // One automatic verification per verified account session in this welcome flow.
+    // This is a UI state, not an access token or license grant.
+    val accountEpoch=account?.let{GoogleAccountSession.vaultSessionEpoch(activity)}
+    val canVerify=accountEpoch!=null&&step!=CashOnboardingPolicy.NOTIFICATIONS
+    var licensePhase by remember(accountEpoch){mutableStateOf(CashLoginLicensePhase.IDLE)}
+    var pendingSignature by rememberSaveable(accountEpoch){mutableStateOf<String?>(null)}
+    var signatureBusy by remember{mutableStateOf(false)}
+    var signaturePickerEpoch by rememberSaveable{mutableStateOf<String?>(null)}
+    var existingSignature by remember{mutableStateOf(false)}
+    val chooseSignature=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ uri->
+        val expected=signaturePickerEpoch
+        signaturePickerEpoch=null
+        if(uri!=null&&expected!=null&&expected==GoogleAccountSession.vaultSessionEpoch(activity)
+            &&step==CashOnboardingPolicy.REPRESENTATIVE&&licensePhase==CashLoginLicensePhase.ALLOWED){
+            // Keep only the chosen document URI until the explicit save; do not copy raw image bytes here.
+            pendingSignature=uri.toString()
+        }
+    }
+
+    LaunchedEffect(accountEpoch,canVerify){
+        val epoch=accountEpoch?:return@LaunchedEffect
+        if(!CashLoginVerificationPolicy.shouldStart(epoch,canVerify,licensePhase.name))return@LaunchedEffect
+        licensePhase=CashLoginLicensePhase.CHECKING
+        val accepted=withContext(Dispatchers.IO){
+            runCatching{
+                if(GoogleAccountSession.vaultSessionEpoch(activity)!=epoch)return@runCatching false
+                if(!CashLicenseRuntime.active(activity))CashLicenseRuntime.authorize(activity,"")
+                CashLoginVerificationPolicy.verified(epoch,GoogleAccountSession.vaultSessionEpoch(activity),CashLicenseRuntime.active(activity))
+            }.getOrDefault(false)
+        }
+        if(GoogleAccountSession.vaultSessionEpoch(activity)!=epoch)return@LaunchedEffect
+        if(accepted){
+            licensePhase=CashLoginLicensePhase.VERIFIED
+            delay(850)
+            licensePhase=if(withContext(Dispatchers.IO){CashLoginVerificationPolicy.verified(epoch,GoogleAccountSession.vaultSessionEpoch(activity),CashLicenseRuntime.active(activity))})
+                CashLoginLicensePhase.ALLOWED else CashLoginLicensePhase.BLOCKED
+            if(licensePhase==CashLoginLicensePhase.ALLOWED)CashSyncPrefs.schedule(activity)
+        }else licensePhase=CashLoginLicensePhase.BLOCKED
+    }
+    LaunchedEffect(accountEpoch,licensePhase,step,representative,repCode){
+        existingSignature=if(licensePhase==CashLoginLicensePhase.ALLOWED&&step==CashOnboardingPolicy.REPRESENTATIVE
+            &&representative.isNotBlank()&&isInvoiceDigits(repCode))withContext(Dispatchers.IO){
+            runCatching{CashVault.openOrNull(activity)?.let{AgentSignatureStore(it).matching(representative,invoiceDigits(repCode))!=null}?:false}.getOrDefault(false)
+        }else false
+    }
+
 
     fun go(next:Int){
         val target=CashOnboardingPolicy.resumeStep(next,AppCoreInstallation.enabled(activity),GoogleAccountSession.verifiedForAccess(activity))
@@ -216,6 +263,28 @@ internal object CashOnboardingPrefs {
         },onError={busy=false;requestedDriveUid=null;message="تعذر ربط Drive؛ يمكنك المتابعة دون مزامنة."})
     }
 
+    // Require a license before allowing entry to the representative step, image
+    // storage, or any account-specific setup. Manual activation uses the same gate.
+    if(canVerify&&licensePhase==CashLoginLicensePhase.BLOCKED){
+        CashLicenseAccessScreen(activity){
+            account=GoogleAccountSession.current(activity).takeIf{GoogleAccountSession.verifiedForAccess(activity)}
+            if(account==null){
+                pendingSignature=null;go(CashOnboardingPolicy.ACCOUNT)
+            }else if(CashLicenseRuntime.active(activity)){
+                licensePhase=CashLoginLicensePhase.ALLOWED
+                CashSyncPrefs.schedule(activity)
+            }
+        }
+        return
+    }
+    if(canVerify&&(licensePhase==CashLoginLicensePhase.CHECKING||licensePhase==CashLoginLicensePhase.VERIFIED||licensePhase==CashLoginLicensePhase.IDLE)){
+        Box(Modifier.fillMaxSize(),contentAlignment=Alignment.TopCenter){
+            Image(painterResource(R.drawable.ct_mark),"CashTracker",Modifier.padding(top=48.dp).size(72.dp))
+        }
+        CashLicenseLoginCheckDialog(licensePhase==CashLoginLicensePhase.VERIFIED)
+        return
+    }
+
     BackHandler {
         if(!busy){
             if(step>CashOnboardingPolicy.NOTIFICATIONS)go(step-1)
@@ -277,14 +346,51 @@ internal object CashOnboardingPrefs {
                                 modifier=Modifier.fillMaxWidth().testTag("welcome-agent-name").cashEnter(nextRepCode),singleLine=true,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next),keyboardActions=cashKeyboardActions(nextRepCode))
                             OutlinedTextField(repCode,{repCode=invoiceDigits(it)},label={Text("كود المندوب")},
                                 modifier=Modifier.fillMaxWidth().testTag("welcome-agent-code").focusRequester(repCodeFocus).cashEnter(finishInput),singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number,imeAction=ImeAction.Done),keyboardActions=cashKeyboardActions(finishInput))
-                            Button(enabled=representative.isNotBlank()&&isInvoiceDigits(repCode),modifier=Modifier.fillMaxWidth(),onClick={
-                                if(!AppCoreInstallation.enabled(activity)){
-                                    go(CashOnboardingPolicy.NOTIFICATIONS);message="فعّل الإشعارات أولًا للمتابعة."
-                                }else if(!GoogleAccountSession.verifiedForAccess(activity)){
-                                    go(CashOnboardingPolicy.ACCOUNT);message="سجّل الدخول بحساب Google للمتابعة."
-                                }else if(CashOnboardingPrefs.finish(activity,representative,repCode))onComplete()
-                                else message="تعذر حفظ بيانات المندوب. حاول مرة أخرى."
-                            }){Text("ابدأ استخدام CashTracker")}
+                            Text("التوقيع الشخصي (اختياري)",style=MaterialTheme.typography.titleSmall)
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                OutlinedButton(onClick={
+                                    signaturePickerEpoch=GoogleAccountSession.vaultSessionEpoch(activity)
+                                    runCatching{chooseSignature.launch(arrayOf("image/png","image/jpeg","image/webp"))}
+                                        .onFailure{signaturePickerEpoch=null;message="تعذر فتح الصور."}
+                                },enabled=!busy&&!signatureBusy&&licensePhase==CashLoginLicensePhase.ALLOWED,modifier=Modifier.weight(1f)){
+                                    Text(if(pendingSignature!=null||existingSignature)"تغيير الصورة" else "اختيار صورة التوقيع")
+                                }
+                                if(pendingSignature!=null)TextButton(onClick={pendingSignature=null},enabled=!signatureBusy){Text("إلغاء الاختيار")}
+                            }
+                            if(pendingSignature!=null)Text("تم اختيار صورة التوقيع",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)
+                            else if(existingSignature)Text("التوقيع المحفوظ موجود على الجهاز",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)
+                            else Text("يمكنك إضافته لاحقًا من الإعدادات.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            if(signatureBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
+                            Button(enabled=representative.isNotBlank()&&isInvoiceDigits(repCode)&&!busy&&!signatureBusy,
+                                modifier=Modifier.fillMaxWidth(),onClick={
+                                    if(!AppCoreInstallation.enabled(activity)){
+                                        go(CashOnboardingPolicy.NOTIFICATIONS);message="فعّل الإشعارات أولًا للمتابعة."
+                                    }else if(!GoogleAccountSession.verifiedForAccess(activity)){
+                                        go(CashOnboardingPolicy.ACCOUNT);message="سجّل الدخول بحساب Google للمتابعة."
+                                    }else{
+                                        val chosen=pendingSignature;val name=representative.trim();val normalizedCode=invoiceDigits(repCode)
+                                        val epoch=GoogleAccountSession.vaultSessionEpoch(activity)
+                                        signatureBusy=true
+                                        scope.launch{
+                                            try{
+                                                if(epoch==null||!withContext(Dispatchers.IO){CashLicenseRuntime.active(activity)}){
+                                                    licensePhase=CashLoginLicensePhase.BLOCKED
+                                                    return@launch
+                                                }
+                                                if(chosen!=null)withContext(Dispatchers.IO){
+                                                    check(GoogleAccountSession.vaultSessionEpoch(activity)==epoch)
+                                                    val workspace=checkNotNull(CashVault.openOrNull(activity))
+                                                    AgentSignatureStore(workspace).save(name,normalizedCode,android.net.Uri.parse(chosen))
+                                                }
+                                                if(GoogleAccountSession.vaultSessionEpoch(activity)==epoch&&CashOnboardingPrefs.finish(activity,name,normalizedCode)){
+                                                    pendingSignature=null;onComplete()
+                                                }else message="تعذر حفظ بيانات المندوب. حاول مرة أخرى."
+                                            }catch(e:CancellationException){throw e}
+                                            catch(_:Exception){message="تعذر حفظ صورة التوقيع. اختر صورة أخرى أو ألغِ الاختيار للمتابعة."}
+                                            finally{signatureBusy=false}
+                                        }
+                                    }
+                                }){Text(if(signatureBusy)"جارٍ الحفظ…" else "ابدأ استخدام CashTracker")}
                         }
                     }
                     if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -299,3 +405,4 @@ internal object CashOnboardingPrefs {
         confirmButton={TextButton(onClick={confirmDrive=false;requestDrive()}){Text("موافق، ربط ومزامنة")}},
         dismissButton={TextButton(onClick={confirmDrive=false}){Text("إلغاء")}})
 }
+

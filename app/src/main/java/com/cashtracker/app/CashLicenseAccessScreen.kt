@@ -87,7 +87,7 @@ import kotlinx.coroutines.withContext
                     busy=true
                     val result=runCatching{GoogleAccountSession.signOut(activity)}
                     busy=false
-                    if(result.isSuccess)onChanged() else message="تعذر تسجيل الخروج. حاول مرة أخرى."
+                    if(result.isSuccess||!GoogleAccountSession.verifiedForAccess(activity))onChanged() else message="تعذر تسجيل الخروج. حاول مرة أخرى."
                 }
             }){Text("متابعة")}},
             dismissButton={TextButton(enabled=!busy,onClick={leave=null}){Text("إلغاء")}})

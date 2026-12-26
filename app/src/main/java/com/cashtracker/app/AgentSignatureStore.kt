@@ -33,6 +33,8 @@ internal class AgentSignatureStore(private val context:Context){
         val bytes=context.contentResolver.openInputStream(uri)?.use{bounded(it,12*1024*1024)}?:error("Missing image")
         val png=sanitize(bytes)
         synchronized(lock){
+            // The active account/license may change while the selected image is decoded.
+            CashVault.checkActive(context)
             val stream=file.startWrite()
             try{
                 val out=DataOutputStream(stream)
@@ -97,3 +99,4 @@ internal class AgentSignatureStore(private val context:Context){
         }finally{if(rotated!==decoded)rotated.recycle();decoded.recycle()}
     }
 }
+
