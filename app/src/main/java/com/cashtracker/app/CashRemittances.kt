@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -16,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -138,43 +142,108 @@ internal fun parseRemittanceAmount(input:String):BigDecimal? {
         }}}
     }
 }
+/** Decode only a bounded preview; the original URI is still used by the receipt store. */
+internal fun decodeRemittancePreview(context:android.content.Context,uri:Uri):android.graphics.Bitmap {
+    CashVault.checkActive(context)
+    val resolver=context.contentResolver
+    require(resolver.getType(uri) in setOf("image/jpeg","image/png","image/webp"))
+    val bitmap=if(android.os.Build.VERSION.SDK_INT>=28){
+        android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(resolver,uri)){decoder,info,_->
+            val size=info.size
+            require(size.width>0&&size.height>0)
+            val scale=minOf(1.0,1600.0/maxOf(size.width,size.height))
+            decoder.setTargetSize((size.width*scale).toInt().coerceAtLeast(1),(size.height*scale).toInt().coerceAtLeast(1))
+            decoder.allocator=android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+    }else{
+        val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+        requireNotNull(resolver.openInputStream(uri)).use{android.graphics.BitmapFactory.decodeStream(it,null,bounds)}
+        require(bounds.outWidth>0&&bounds.outHeight>0)
+        var sample=1
+        while(maxOf(bounds.outWidth,bounds.outHeight)/sample>1600)sample*=2
+        requireNotNull(requireNotNull(resolver.openInputStream(uri)).use{
+            android.graphics.BitmapFactory.decodeStream(it,null,android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})
+        })
+    }
+    try{CashVault.checkActive(context);return bitmap}catch(e:Exception){bitmap.recycle();throw e}
+}
+private data class RemittancePreviewResult(val bitmap:android.graphics.Bitmap?)
 @Composable internal fun CashRemitDialog(sheet:CollectionSheet,onDismiss:()->Unit,onSave:(BigDecimal,Uri)->Unit){
     val context=LocalCashVault.current
     var amount by androidx.compose.runtime.saveable.rememberSaveable(sheet.id){mutableStateOf(sheet.pendingRemittance.toPlainString())}
     var uriText by androidx.compose.runtime.saveable.rememberSaveable(sheet.id){mutableStateOf<String?>(null)}
     val uri=uriText?.let(Uri::parse)
     var cameraPath by androidx.compose.runtime.saveable.rememberSaveable(sheet.id){mutableStateOf<String?>(null)}
-    val cameraFile=cameraPath?.let(::File)
+    var selectedCameraPath by androidx.compose.runtime.saveable.rememberSaveable(sheet.id){mutableStateOf<String?>(null)}
+    var selectionRevision by androidx.compose.runtime.saveable.rememberSaveable(sheet.id){mutableIntStateOf(0)}
     var error by remember(sheet.id){mutableStateOf("")}
-    val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){if(it!=null){uriText=it.toString();error=""}}
-    val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){ok->
-        val f=cameraFile
-        if(ok&&f!=null&&f.length()>0){uriText=androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".receipts",f).toString();error=""}
-        else{f?.delete();cameraPath=null}
+    var expanded by remember(sheet.id){mutableStateOf(false)}
+    fun discardSelection(){selectedCameraPath?.let{File(it).delete()};selectedCameraPath=null;uriText=null;expanded=false;selectionRevision++}
+    fun cleanup(){cameraPath?.let{File(it).delete()};cameraPath=null;discardSelection()}
+    val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){selected->
+        if(selected!=null){discardSelection();uriText=selected.toString();error=""}
     }
+    val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){ok->
+        val f=cameraPath?.let(::File)
+        cameraPath=null
+        if(ok&&f!=null&&f.length()>0){
+            runCatching{androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".receipts",f)}
+                .onSuccess{selected->discardSelection();selectedCameraPath=f.path;uriText=selected.toString();error=""}
+                .onFailure{f.delete();error="تعذر قراءة الصورة"}
+        }else f?.delete()
+    }
+    val preview=key(context,sheet.id,uriText,selectionRevision){
+        val loaded by produceState<RemittancePreviewResult?>(initialValue=null){
+            if(uri!=null)value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+                RemittancePreviewResult(runCatching{decodeRemittancePreview(context,uri)}.getOrNull())
+            }
+        }
+        loaded
+    }
+    val bitmap=preview?.bitmap
     val value=parseRemittanceAmount(amount)
     val valid=value!=null&&value<=sheet.pendingRemittance
     val after=if(valid)sheet.pendingRemittance-value!! else sheet.pendingRemittance
-    AlertDialog(onDismissRequest={cameraFile?.delete();onDismiss()},title={Text("توريد الكشف "+sheet.number)},text={
+    AlertDialog(onDismissRequest={cleanup();onDismiss()},title={Text("توريد الكشف "+sheet.number)},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             DetailLine("إجمالي التحصيل",cashMoney(sheet.paid));DetailLine("تم التوريد سابقًا",cashMoney(sheet.remitted))
             DetailLine("متبقي للتوريد",cashMoney(sheet.pendingRemittance))
             OutlinedTextField(amount,{amount=it;error=""},label={Text("مبلغ التوريد")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth(),isError=!valid)
             Text(if(!valid)"أدخل مبلغًا موجبًا لا يتجاوز المتبقي" else if(after.signum()==0)"✓ تم التوريد بالكامل بعد الحفظ" else "متبقي بعد الحفظ: "+cashMoney(after),color=if(valid)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-            Text(if(uri==null)"صورة وصل التوريد" else "✓ تم اختيار صورة الوصل")
+            Text(if(bitmap!=null)"✓ معاينة وصل التوريد" else "صورة وصل التوريد")
+            if(uri!=null){
+                when{
+                    bitmap!=null->{
+                        Surface(shape=RoundedCornerShape(12.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),color=MaterialTheme.colorScheme.surface,modifier=Modifier.fillMaxWidth().clickable{expanded=true}){
+                            Image(bitmap.asImageBitmap(),contentDescription="معاينة وصل التوريد، اضغط للتكبير",modifier=Modifier.fillMaxWidth().height(126.dp).padding(6.dp),contentScale=ContentScale.Fit)
+                        }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                            TextButton(onClick={expanded=true}){Text("تكبير الصورة")}
+                            TextButton(onClick={discardSelection();error=""}){Text("إزالة الصورة",color=MaterialTheme.colorScheme.error)}
+                        }
+                    }
+                    preview==null->Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp);Text("جاري تحميل المعاينة…")
+                    }
+                    else->Text("تعذر عرض الصورة، اختر صورة أخرى.",color=MaterialTheme.colorScheme.error)
+                }
+            }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                OutlinedButton(onClick={pick.launch(arrayOf("image/jpeg","image/png","image/webp"))},modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("اختيار صورة")}
+                OutlinedButton(onClick={pick.launch(arrayOf("image/jpeg","image/png","image/webp"))},modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text(if(uri==null)"اختيار صورة" else "تغيير الصورة")}
                 OutlinedButton(onClick={
                     runCatching{
-                        cameraFile?.delete();uriText=null
+                        cameraPath?.let{File(it).delete()}
                         val f=File.createTempFile("remit-",".jpg",File(context.cacheDir,"receipt-camera").apply{mkdirs()})
                         cameraPath=f.path;camera.launch(androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".receipts",f))
-                    }.onFailure{error="تعذر فتح الكاميرا"}
+                    }.onFailure{cameraPath?.let{File(it).delete()};cameraPath=null;error="تعذر فتح الكاميرا"}
                 },modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("تصوير")}
             }
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
         }
-    },confirmButton={TextButton(enabled=valid&&uri!=null,onClick={runCatching{onSave(value!!,uri!!);cameraFile?.delete()}.onFailure{error="تعذر حفظ التوريد؛ راجع المبلغ والصورة"}}){Text("حفظ")}},dismissButton={TextButton(onClick={cameraFile?.delete();onDismiss()}){Text("إلغاء")}})
+    },confirmButton={TextButton(enabled=valid&&uri!=null&&bitmap!=null,onClick={runCatching{onSave(value!!,uri!!);cleanup()}.onFailure{error="تعذر حفظ التوريد؛ راجع المبلغ والصورة"}}){Text("حفظ")}},dismissButton={TextButton(onClick={cleanup();onDismiss()}){Text("إلغاء")}})
+    if(expanded&&bitmap!=null)AlertDialog(onDismissRequest={expanded=false},title={Text("وصل التوريد")},text={
+        Image(bitmap.asImageBitmap(),contentDescription="صورة وصل التوريد",modifier=Modifier.fillMaxWidth().heightIn(max=520.dp),contentScale=ContentScale.Fit)
+    },confirmButton={TextButton(onClick={expanded=false}){Text("إغلاق")}})
 }
 @Composable internal fun CashRemittanceHistory(sheet:CollectionSheet,receiptStore:ReceiptStore,onPreview:(File)->Unit,onDelete:(String)->Unit,onDismiss:()->Unit){
     var deleting by remember{mutableStateOf<CompanyRemittance?>(null)}
