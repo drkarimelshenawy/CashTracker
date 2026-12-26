@@ -13,6 +13,24 @@ import com.cashtracker.app.domain.*
 import java.math.BigDecimal
 
 class DailySalesStorageTest {
+    @Test fun firstOpenSeedsCompanyCatalogWithoutOverwritingAccountChoices(){
+        val base=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=File(base.cacheDir,"sales-seed-"+UUID.randomUUID()).apply{mkdirs()}
+        try{
+            val first=DailySalesStore(licensedStorageFixture(base,root,"first"))
+            assertEquals(86,first.catalogOrInitialize().size)
+            assertEquals(86,first.open("مندوب","1",LocalDate.now()).rows.size)
+            val custom=first.catalog().drop(1)
+            first.saveCatalog(custom,first.catalog())
+            assertEquals(custom,first.catalogOrInitialize())
+            first.saveCatalog(emptyList(),custom)
+            assertTrue(first.catalogOrInitialize().isEmpty())
+            val second=DailySalesStore(licensedStorageFixture(base,root,"second"))
+            assertEquals(86,second.catalogOrInitialize().size)
+            assertTrue(first.catalog().isEmpty())
+        }finally{root.deleteRecursively()}
+    }
+
     @Test fun independentDailyTotalsRetainSnapshotsAndBackup(){
         val base=InstrumentationRegistry.getInstrumentation().targetContext
         val root=File(base.cacheDir,"sales-test-"+UUID.randomUUID()).apply{mkdirs()}
