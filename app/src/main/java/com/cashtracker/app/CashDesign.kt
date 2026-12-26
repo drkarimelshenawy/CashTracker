@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -132,9 +133,12 @@ internal fun cashTypography():Typography{
     }
 }
 @Composable internal fun PageHeading(title:String,subtitle:String){
-    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
-        Text(title,style=MaterialTheme.typography.headlineMedium)
-        Text(subtitle,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    val largeText=androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(1.dp)){
+        Text(title,style=MaterialTheme.typography.titleLarge.copy(fontSize=19.sp,lineHeight=24.sp),
+            maxLines=if(largeText)3 else 2,overflow=TextOverflow.Ellipsis)
+        if(subtitle.isNotBlank())Text(subtitle,style=MaterialTheme.typography.bodySmall,
+            color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=if(largeText)3 else 2,overflow=TextOverflow.Ellipsis)
     }
 }
 
@@ -142,30 +146,32 @@ internal fun cashTypography():Typography{
 @Composable internal fun CashBackButton(onBack:()->Unit,enabled:Boolean=true){
     FilledTonalIconButton(
         onClick=onBack,enabled=enabled,modifier=Modifier.size(48.dp),
-        shape=RoundedCornerShape(14.dp),
+        shape=RoundedCornerShape(10.dp),
         colors=IconButtonDefaults.filledTonalIconButtonColors(
             containerColor=MaterialTheme.colorScheme.primaryContainer,
             contentColor=MaterialTheme.colorScheme.onPrimaryContainer)
-    ){Icon(painterResource(R.drawable.ct_back),contentDescription="رجوع",modifier=Modifier.size(24.dp))}
+    ){Icon(painterResource(R.drawable.ct_back),contentDescription="رجوع",modifier=Modifier.size(22.dp))}
 }
 @Composable internal fun CashSubpageHeader(title:String,subtitle:String,onBack:()->Unit,enabled:Boolean=true){
+    val largeText=androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f
     Surface(color=MaterialTheme.colorScheme.surface,modifier=Modifier.fillMaxWidth()){
-        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),
-            horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
+        Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=2.dp),
+            horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
             CashBackButton(onBack,enabled)
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
-                Text(title,style=MaterialTheme.typography.titleMedium)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(1.dp)){
+                Text(title,style=MaterialTheme.typography.titleMedium.copy(lineHeight=20.sp),
+                    maxLines=if(largeText)3 else 2,overflow=TextOverflow.Ellipsis)
                 if(subtitle.isNotBlank())Text(subtitle,style=MaterialTheme.typography.bodySmall,
-                    color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=if(largeText)3 else 2,overflow=TextOverflow.Ellipsis)
             }
         }
     }
     CashDivider()
 }
 
-/** Keep the English identity physically left and the theme control right.
- * Measure the actual wordmark before allocating space to the agent card.
- * On compact or large-font screens the name moves onto its own line instead of disappearing. */
+/** Preserve the two-tone English wordmark physically left and the theme control right.
+ * Measure the wordmark and account name at the real system font scale.
+ * At narrow widths or large fonts the account moves to its own accessible line. */
 @Composable internal fun CompactCashHeader(agent:String,toggle:()->Unit,onAccount:()->Unit={}){
     val dark=MaterialTheme.colorScheme.background.luminance()<0.25f
     val asset=R.drawable.ct_mark
@@ -178,35 +184,35 @@ internal fun cashTypography():Typography{
             pop()
         }
     }
-    val brandStyle=MaterialTheme.typography.titleLarge.copy(fontSize=20.sp,fontWeight=FontWeight.Bold)
-    val profileStyle=MaterialTheme.typography.labelLarge.copy(fontWeight=FontWeight.Medium)
-    val profile=agent.trim()
-    val profileText=profile
+    val brandStyle=MaterialTheme.typography.titleLarge.copy(fontSize=18.sp,lineHeight=22.sp,fontWeight=FontWeight.Bold)
+    val profileStyle=MaterialTheme.typography.labelMedium.copy(fontWeight=FontWeight.Medium)
+    val profileText=agent.trim().ifBlank{"الحساب"}
     val density=androidx.compose.ui.platform.LocalDensity.current
+    val largeText=density.fontScale>1.3f
     val measurer=androidx.compose.ui.text.rememberTextMeasurer()
     val brandWidth=with(density){measurer.measure(wordmark,style=brandStyle,softWrap=false,maxLines=1,layoutDirection=LayoutDirection.Ltr).size.width.toDp()}+2.dp
-    val nameWidth=with(density){measurer.measure(androidx.compose.ui.text.AnnotatedString(profileText),style=profileStyle,softWrap=false,maxLines=1,layoutDirection=LayoutDirection.Rtl).size.width.toDp()}+22.dp
+    val nameWidth=(with(density){measurer.measure(androidx.compose.ui.text.AnnotatedString(profileText),style=profileStyle,softWrap=false,maxLines=1,layoutDirection=LayoutDirection.Rtl).size.width.toDp()}+16.dp).coerceAtLeast(48.dp)
     val themeLabel=if(dark)"التبديل إلى الوضع الفاتح" else "التبديل إلى الوضع الداكن"
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr){
         Surface(modifier=Modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.surface){
-            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp)){
-                // 40 dp logo + 7 dp brand gap + 48 dp theme touch target + row spacing.
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=1.dp)){
+                // 34 dp logo + 5 dp brand gap + 48 dp theme touch target + row gaps.
                 val headerWidth=maxWidth
-                val availableForName=(headerWidth-brandWidth-107.dp).coerceAtLeast(0.dp)
-                val inline=profile.isNotEmpty()&&availableForName>=nameWidth
-                Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                    Row(Modifier.fillMaxWidth().heightIn(min=50.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                        Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                            Surface(shape=RoundedCornerShape(10.dp),color=Color.White){Image(painterResource(asset),null,Modifier.size(40.dp))}
-                            Text(wordmark,modifier=Modifier.weight(1f,fill=false),style=brandStyle,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                val availableForName=(headerWidth-brandWidth-99.dp).coerceAtLeast(0.dp)
+                val inline=!largeText&&availableForName>=nameWidth
+                Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                            Surface(shape=RoundedCornerShape(8.dp),color=Color.White){Image(painterResource(asset),null,Modifier.size(34.dp))}
+                            Text(wordmark,modifier=Modifier.weight(1f,fill=false),style=brandStyle,maxLines=if(largeText)3 else 2,overflow=TextOverflow.Ellipsis)
                         }
-                        if(inline)AgentHeaderCard(profileText,true,profileStyle,Modifier.widthIn(max=availableForName),onAccount)
+                        if(inline)AgentHeaderCard(profileText,true,profileStyle,Modifier.widthIn(max=availableForName),maxLines=1,onClick=onAccount)
                         IconButton(onClick=toggle,modifier=Modifier.size(48.dp).semantics{contentDescription=themeLabel}){
-                            Text(if(dark)"☀" else "☾",fontSize=24.sp,color=if(dark)Color(0xFFEBC66B) else Color(0xFF9D7421),modifier=Modifier.clearAndSetSemantics{})
+                            Text(if(dark)"☀" else "☾",fontSize=22.sp,color=if(dark)Color(0xFFEBC66B) else Color(0xFF9D7421),modifier=Modifier.clearAndSetSemantics{})
                         }
                     }
-                    if(profile.isNotEmpty()&&!inline){
-                        AgentHeaderCard(profileText,true,profileStyle,Modifier.align(Alignment.End).widthIn(max=headerWidth),onAccount)
+                    if(!inline){
+                        AgentHeaderCard(profileText,true,profileStyle,Modifier.align(Alignment.End).widthIn(max=headerWidth),maxLines=if(largeText)3 else 2,onClick=onAccount)
                     }
                 }
             }
@@ -215,13 +221,13 @@ internal fun cashTypography():Typography{
     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
 }
 
-@Composable private fun AgentHeaderCard(label:String,arabic:Boolean,style:androidx.compose.ui.text.TextStyle,modifier:Modifier=Modifier,onClick:()->Unit={}){
+@Composable private fun AgentHeaderCard(label:String,arabic:Boolean,style:androidx.compose.ui.text.TextStyle,modifier:Modifier=Modifier,maxLines:Int=2,onClick:()->Unit={}){
     CompositionLocalProvider(LocalLayoutDirection provides if(arabic)LayoutDirection.Rtl else LayoutDirection.Ltr){
-        Surface(onClick=onClick,modifier=modifier,shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surfaceContainerLow,
+        Surface(onClick=onClick,modifier=modifier.semantics{contentDescription="الحساب: "+label},shape=RoundedCornerShape(9.dp),color=MaterialTheme.colorScheme.surfaceContainerLow,
             border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
-            Text(label,modifier=Modifier.padding(horizontal=10.dp,vertical=6.dp),
+            Text(label,modifier=Modifier.padding(horizontal=8.dp,vertical=4.dp),
                 style=style.copy(textDirection=androidx.compose.ui.text.style.TextDirection.Content),
-                color=MaterialTheme.colorScheme.onSurface,textAlign=TextAlign.Start)
+                color=MaterialTheme.colorScheme.onSurface,textAlign=TextAlign.Start,maxLines=maxLines,overflow=TextOverflow.Ellipsis)
         }
     }
 }
@@ -499,16 +505,19 @@ private data class SavedSheetAction(val label:String,val onClick:()->Unit,val pr
     }
 }
 @Composable internal fun CashAgentProfileCard(name:String,code:String,edit:()->Unit){
-    Card(onClick=edit,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),
+    val largeText=androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f
+    Card(onClick=edit,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),
          colors=CardDefaults.cardColors(containerColor=Color(0xFF102D43),contentColor=Color.White)){
-        Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=10.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
             CashIconTile(R.drawable.ht_person)
-            Column(Modifier.weight(1f)){
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(1.dp)){
                 Text("المندوب",style=MaterialTheme.typography.labelSmall,color=Color(0xFFD4E4EC))
-                Text(name.ifBlank{"إعداد بيانات المندوب"},style=MaterialTheme.typography.titleMedium,color=Color.White)
-                if(code.isNotBlank())Text("الكود: "+code,style=MaterialTheme.typography.bodySmall,color=Color(0xFFD4E4EC))
+                Text(name.ifBlank{"إعداد بيانات المندوب"},style=MaterialTheme.typography.titleSmall,color=Color.White,
+                    maxLines=if(largeText)3 else 2,overflow=TextOverflow.Ellipsis)
+                if(code.isNotBlank())Text("الكود: "+code,style=MaterialTheme.typography.labelSmall,color=Color(0xFFD4E4EC),
+                    maxLines=if(largeText)2 else 1,overflow=TextOverflow.Ellipsis)
             }
-            Text("تعديل",style=MaterialTheme.typography.labelLarge,color=Color(0xFF70E0B6))
+            Text("تعديل",style=MaterialTheme.typography.labelMedium,color=Color(0xFF70E0B6))
         }
     }
 }
