@@ -50,10 +50,41 @@ internal class DailySalesStore(private val context:Context) {
         CashVault.checkActive(context)
         val latest=catalog()
         if(encodeCatalog(latest).toString()!=encodeCatalog(expected).toString())throw CashStorageConflict()
-        val json=encodeCatalog(products)
+        val file=File(root,CATALOG)
+        val numbers=if(exists(file))decodeCustomNumbers(read(file))else emptyMap()
+        val json=encodeCatalog(products).put("productNumbers",JSONObject(numbers))
         decodeCatalog(json)
-        write(File(root,CATALOG),json)
+        write(file,json)
         runCatching{CashSyncPrefs.queue(context)}
+    }
+
+    /** Persistent per-account numbers for user-added items. Company numbers 1–86 stay reserved.
+     * Keep numbers assigned to removed products as well, so reopening history or deleting a
+     * product cannot move another product to a previously used number.
+     */
+    fun productNumbers():Map<String,Int> = synchronized(CashDataLock.lock){
+        CashVault.checkActive(context)
+        val file=File(root,CATALOG)
+        if(!exists(file))catalogOrInitialize()
+        val json=read(file)
+        val custom=decodeCustomNumbers(json).toMutableMap()
+        val ids=(decodeCatalog(json).map{it.id}+reports().flatMap{r->r.rows.map{it.product.id}}).distinct()
+        var last=custom.values.maxOrNull()?:86
+        val before=custom.size
+        ids.forEach{id->
+            if(DailySalesPolicy.companyNumber(id)==null&&id !in custom){
+                check(last<Int.MAX_VALUE)
+                custom[id]=++last
+            }
+        }
+        if(custom.size!=before){
+            json.put("productNumbers",JSONObject(custom))
+            decodeCustomNumbers(json)
+            write(file,json)
+            runCatching{CashSyncPrefs.queue(context)}
+        }
+        val numbers=DailySalesCatalog.companyTemplate().associate{it.id to requireNotNull(DailySalesPolicy.companyNumber(it.id))}
+        numbers+custom
     }
 
     fun reports():List<DailySalesReport> = synchronized(CashDataLock.lock){
@@ -110,7 +141,7 @@ internal class DailySalesStore(private val context:Context) {
         fun validateFile(name:String,file:File){
             require(isPath(name)&&file.length() in 1..(8L*1024*1024))
             val json=JSONObject(file.readText())
-            if(name==CATALOG)decodeCatalog(json) else {
+            if(name==CATALOG){decodeCatalog(json);decodeCustomNumbers(json)} else {
                 val report=decodeReport(json)
                 require(name=="sales/reports/"+fileName(report.agentCode,report.date))
             }
@@ -147,6 +178,21 @@ internal class DailySalesStore(private val context:Context) {
         private fun encodeProduct(p:Product)=JSONObject().put("id",p.id).put("name",p.name).put("brand",p.brand).put("category",p.category.name).put("printGroup",p.printGroup).put("caseConfiguration",p.caseConfiguration)
         private fun decodeProduct(j:JSONObject)=Product(j.getString("id"),j.getString("name"),j.getString("brand"),Category.valueOf(j.getString("category")),j.getString("printGroup"),j.getString("caseConfiguration"))
         private fun encodeCatalog(products:List<Product>)=JSONObject().put("schema",SCHEMA).put("products",JSONArray().apply{products.forEach{put(encodeProduct(it))}})
+        private fun decodeCustomNumbers(j:JSONObject):Map<String,Int>{
+            if(!j.has("productNumbers"))return emptyMap()
+            val numbers=j.getJSONObject("productNumbers")
+            val result=mutableMapOf<String,Int>()
+            val keys=numbers.keys()
+            while(keys.hasNext()){
+                val id=keys.next()
+                require(id.matches(Regex("[A-Za-z0-9-]{1,80}"))&&DailySalesPolicy.companyNumber(id)==null)
+                val number=exactInt(numbers,id)
+                require(number>86)
+                result[id]=number
+            }
+            require(result.values.toSet().size==result.size)
+            return result
+        }
         private fun decodeCatalog(j:JSONObject):List<Product>{
             require(exactInt(j,"schema")==SCHEMA)
             val a=j.getJSONArray("products");require(a.length()<=2000)
