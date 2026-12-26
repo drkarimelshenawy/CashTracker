@@ -38,7 +38,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: |
-            gradle :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.cashtracker.app.DailySalesStorageTest,com.cashtracker.app.DailySalesQuantityUiTest,com.cashtracker.app.CompanyRemittanceStorageTest,com.cashtracker.app.PermanentDeletionStorageTest --stacktrace
+            gradle :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.cashtracker.app.DailySalesStorageTest,com.cashtracker.app.DailySalesQuantityUiTest,com.cashtracker.app.CompanyRemittanceStorageTest,com.cashtracker.app.PermanentDeletionStorageTest,com.cashtracker.app.CollectionPrintExtrasTest --stacktrace
             adb logcat -d -v raw -s CT_SALES_PREVIEW:I '*:S' > sales-preview-chunks.txt
             python -c 'import re,base64,gzip,pathlib; text=pathlib.Path("sales-preview-chunks.txt").read_text(); chunks=re.findall(r"CT_PDF (\d+)/(\d+) ([A-Za-z0-9+/=]+)",text); assert chunks,"no PDF chunks"; total=int(chunks[-1][1]); data={int(i):s for i,n,s in chunks if int(n)==total}; assert set(data)==set(range(total)),(len(data),total); result=gzip.decompress(base64.b64decode("".join(data[i] for i in range(total)))); assert result.startswith(b"%PDF-"); pathlib.Path("sales-preview.pdf").write_bytes(result)'
             test -s sales-preview.pdf

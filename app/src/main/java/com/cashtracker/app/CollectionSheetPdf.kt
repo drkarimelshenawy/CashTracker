@@ -7,18 +7,23 @@ import com.cashtracker.app.domain.CollectionSheet
 import java.io.OutputStream
 import java.io.File
 
+/** Explicit options for manually requested exports; automatic archives retain the unsigned default. */
+data class CollectionOutputOptions(val signaturePng:ByteArray?=null,val closeBlankRows:Boolean=false)
+
 object CollectionSheetPdf {
     const val ROWS = MediterraneoTemplate.ROWS
 
     /** Both export and Android print must use the actual bundled company logo and print fonts. */
-    fun write(context: android.content.Context, sheet: CollectionSheet, output: OutputStream, receipts: List<Pair<String, File>> = emptyList(), remittanceReceipts:List<Pair<String,File>> = emptyList()) {
+    fun write(context: android.content.Context, sheet: CollectionSheet, output: OutputStream, receipts: List<Pair<String, File>> = emptyList(), remittanceReceipts:List<Pair<String,File>> = emptyList(), options:CollectionOutputOptions = CollectionOutputOptions()) {
         val logo = requireNotNull(BitmapFactory.decodeResource(context.resources, R.drawable.mediterraneo_logo)) { "Company logo missing" }
+        var signature:Bitmap?=null
         try {
-            writeForm(sheet, output, logo, context.resources.getFont(R.font.noto_sans_arabic_regular), context.resources.getFont(R.font.noto_sans_arabic_bold), receipts,remittanceReceipts)
-        } finally { logo.recycle() }
+            signature=options.signaturePng?.let{requireNotNull(BitmapFactory.decodeByteArray(it,0,it.size)){"Signature image invalid"}}
+            writeForm(sheet, output, logo, context.resources.getFont(R.font.noto_sans_arabic_regular), context.resources.getFont(R.font.noto_sans_arabic_bold), receipts,remittanceReceipts,signature,options.closeBlankRows)
+        } finally { signature?.recycle();logo.recycle() }
     }
 
-    private fun writeForm(sheet: CollectionSheet, output: OutputStream, logo: Bitmap, regular: Typeface, bold: Typeface, receipts: List<Pair<String, File>>,remittanceReceipts:List<Pair<String,File>>) {
+    private fun writeForm(sheet: CollectionSheet, output: OutputStream, logo: Bitmap, regular: Typeface, bold: Typeface, receipts: List<Pair<String, File>>,remittanceReceipts:List<Pair<String,File>>,signature:Bitmap?,closeBlankRows:Boolean) {
         val pages = sheet.pages(ROWS-1) // reserve last existing row, never change A4 table geometry
         val doc = PdfDocument()
         val t = MediterraneoTemplate
@@ -109,6 +114,16 @@ object CollectionSheetPdf {
                         values.forEachIndexed{i,v->text(v,xs[i]+.6f,y,xs[i+1]-xs[i]-1.2f,rowHeight,3.8f,false,Layout.Alignment.ALIGN_CENTER,if(i==0||i==4)2 else 1)}
                     }
                 }
+                // A closing stroke occupies ONLY the unused table body. Neither invoice rows nor the total row are crossed.
+                if(closeBlankRows){
+                    val blankTop=top+header+rows.size*rowHeight
+                    val blankBottom=if(index==pages.lastIndex)top+header+(ROWS-1)*rowHeight else bottom
+                    if(blankBottom-blankTop>1.8f){
+                        val closing=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.BLACK;strokeWidth=.7f;strokeCap=Paint.Cap.ROUND}
+                        c.save();c.clipRect(xs.first()+.5f,blankTop+.5f,xs.last()-.5f,blankBottom-.5f)
+                        c.drawLine(xs.last()-2f,blankTop+1.1f,xs.first()+2f,blankBottom-1.1f,closing);c.restore()
+                    }
+                }
                 line(xs.first(),bottom,xs.last(),bottom)
                 text("توقيع مشرف المبيعات",139f,253.4f,55.5f,8f,3.8f,false,Layout.Alignment.ALIGN_NORMAL)
                 text("حسابات العملاء",16f,270.5f,43f,8f,3.8f)
@@ -118,6 +133,13 @@ object CollectionSheetPdf {
                 line(20f,283.2f,55f,283.2f)
                 line(87.5f,283.2f,122.5f,283.2f)
                 line(154f,283.2f,189f,283.2f)
+                // Use the actual owner-uploaded signature under the representative label only.
+                if(signature!=null){
+                    val left=87.5f;val right=122.5f;val sigTop=278.5f;val sigBottom=289f
+                    val scale=minOf((right-left)/signature.width,(sigBottom-sigTop)/signature.height)
+                    val w=signature.width*scale;val h=signature.height*scale
+                    c.drawBitmap(signature,null,RectF(left+(right-left-w)/2,sigTop+(sigBottom-sigTop-h)/2,left+(right-left+w)/2,sigTop+(sigBottom-sigTop+h)/2),Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                }
                 doc.finishPage(page)
             }
             var pageNumber = pages.size
