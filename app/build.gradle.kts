@@ -1,13 +1,20 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-// Public lease verification key only. Missing values intentionally lock this isolated integration branch.
-val licensingKid = providers.gradleProperty("cashtrackerLicensingKid").orNull.orEmpty()
-val licensingSpki = providers.gradleProperty("cashtrackerLicensingSpki").orNull.orEmpty()
-require(licensingKid.isEmpty() || licensingKid.matches(Regex("[A-Za-z0-9_-]{1,64}")))
-require(licensingSpki.isEmpty() || licensingSpki.matches(Regex("[A-Za-z0-9_-]{1,2048}")))
+// Permanently pin the public AppCore lease verification key. The signing
+// secret remains exclusively on the licensing Worker, never in the app.
+val licenseKeyFile = rootProject.file("licensing-public-key.properties")
+val licenseKey = Properties().apply { licenseKeyFile.inputStream().use { load(it) } }
+val licensingKid = requireNotNull(licenseKey.getProperty("kid")).trim()
+val licensingSpki = requireNotNull(licenseKey.getProperty("spki")).trim()
+require(licensingKid.matches(Regex("[A-Za-z0-9_-]{1,64}")))
+require(licensingSpki.matches(Regex("[A-Za-z0-9_-]{1,2048}")))
+providers.gradleProperty("cashtrackerLicensingKid").orNull?.let { require(it == licensingKid) { "AppCore signing key ID mismatch" } }
+providers.gradleProperty("cashtrackerLicensingSpki").orNull?.let { require(it == licensingSpki) { "AppCore public signing key mismatch" } }
 val appCoreConfigured = providers.gradleProperty("cashtrackerAppCore").orNull == "true"
 if(appCoreConfigured) {
     val config = file("google-services.json")
@@ -30,8 +37,8 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 10
-        versionName = "1.0.9"
+        versionCode = 11
+        versionName = "1.0.10"
         buildConfigField("boolean","APPCORE_CONFIGURED",appCoreConfigured.toString())
         buildConfigField("String","LICENSING_KID","\"$licensingKid\"")
         buildConfigField("String","LICENSING_SPKI","\"$licensingSpki\"")
