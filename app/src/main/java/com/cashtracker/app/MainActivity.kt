@@ -1176,7 +1176,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         val contentScroll=rememberScrollState()
         LaunchedEffect(section,recordsOnly){if(section==0)contentScroll.scrollTo(0)}
         val contentScope=rememberCoroutineScope()
-        Column(Modifier.fillMaxSize().verticalScroll(contentScroll).wrapContentWidth(Alignment.CenterHorizontally).widthIn(max=760.dp).fillMaxWidth().padding(start=if(section in listOf(0,1))10.dp else 16.dp,end=if(section in listOf(0,1))10.dp else 16.dp,top=if(section in listOf(0,1))4.dp else 12.dp,bottom=if(showAddFab)84.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if(section in listOf(0,1))5.dp else 8.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(contentScroll).wrapContentWidth(Alignment.CenterHorizontally).widthIn(max=760.dp).fillMaxWidth().padding(start=if(section in listOf(0,1))10.dp else 16.dp,end=if(section in listOf(0,1))10.dp else 16.dp,top=if(section in listOf(0,1))4.dp else 12.dp,bottom=if(showAddFab)64.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(if(section in listOf(0,1))5.dp else 8.dp)) {
         if(section == 3) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Column(Modifier.weight(1f)){
@@ -1583,9 +1583,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                     openCollectionEntry()
                     if(alreadyEditor&&section==0)contentScope.launch{contentScroll.animateScrollTo(0)}
                 },
-                modifier=Modifier.align(Alignment.BottomStart).padding(16.dp).size(58.dp),
+                modifier=Modifier.align(Alignment.BottomStart).padding(10.dp).size(48.dp),
                 shape=CircleShape,containerColor=MaterialTheme.colorScheme.primary,contentColor=MaterialTheme.colorScheme.onPrimary
-            ){Icon(painterResource(R.drawable.ht_add),contentDescription="إضافة تحصيل",modifier=Modifier.size(28.dp))}
+            ){Icon(painterResource(R.drawable.ht_add),contentDescription="إضافة تحصيل",modifier=Modifier.size(24.dp))}
         }
         }
         }
@@ -1766,7 +1766,7 @@ private fun CashWorkspaceHeader(title:String,onBack:()->Unit,enabled:Boolean){
     Surface(color=c.surface){
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=10.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
             Box(Modifier.size(36.dp).background(c.primaryContainer,RoundedCornerShape(8.dp)).clickable(enabled=enabled,role=Role.Button,onClick=onBack),contentAlignment=Alignment.Center){
-                Icon(painterResource(R.drawable.ct_back),contentDescription="رجوع",Modifier.size(22.dp),tint=c.onPrimaryContainer)
+                Icon(painterResource(R.drawable.ct_back),contentDescription="رجوع",modifier=Modifier.size(22.dp),tint=c.onPrimaryContainer)
             }
             Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium.copy(fontSize=17.sp),fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr){
