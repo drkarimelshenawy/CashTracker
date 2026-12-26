@@ -1138,6 +1138,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         11->"الحساب الشخصي" to "حساب Google مستقل عن بيانات المندوب"
         12->"التخزين والمزامنة" to "تعمل سجلات التحصيل دون إنترنت"
         13->"المبيعات اليومية" to "تسجيل إجمالي كميات الأصناف"
+        14->"الترخيص والتفعيل" to ""
         else->null
     }
     val keyboardVisible=WindowInsets.ime.getBottom(LocalDensity.current)>0
@@ -1258,6 +1259,8 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             SettingsGroup("الحساب والتخزين"){
                 SettingsRow(if(googleAccount==null)"تسجيل الدخول / الحساب" else "حساب Google",R.drawable.ht_person){section=11}
                 CashDivider()
+                SettingsRow("الترخيص والتفعيل",R.drawable.ht_info){section=14}
+                CashDivider()
                 SettingsRow("التخزين والمزامنة",R.drawable.ht_storage){section=12}
                 CashDivider()
                 SettingsRow("النسخ الاحتياطي والاستعادة",R.drawable.ht_box){section=2}
@@ -1274,6 +1277,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         }
         if(section == 11){CashAccountPanel(activity,{accountRevision++;onAccountChanged()},{section=12})}
         if(section == 12){CashStoragePanel(activity,{section=11})}
+        if(section == 14){CashLicenseSettingsPanel(activity)}
         if(section == 9){CashUpdatesScreen(updateSession)}
         if(section == 10){CashInboxScreen(updateSession)}
         if(section == 8){
