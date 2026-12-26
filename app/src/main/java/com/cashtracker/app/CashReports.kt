@@ -1,6 +1,14 @@
 package com.cashtracker.app
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import com.cashtracker.app.domain.CollectionSheet
@@ -33,18 +41,27 @@ internal fun CashReports(savedIds: List<String>, store: CollectionStore, revisio
         range == null || (!s.date.isBefore(range.first) && !s.date.isAfter(range.second))
     }.sortedByDescending { it.date }
     val rows = selected.flatMap { it.invoices }
-    val total = rows.fold(BigDecimal.ZERO) { sum, row -> sum + row.amount }
     val paid = rows.fold(BigDecimal.ZERO) { sum, row -> sum + row.paid }
-    PageHeading("التقارير", "متابعة التحصيل والتوريد")
-    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
-        Column(Modifier.padding(9.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-            listOf(listOf(0,1,2),listOf(3,4)).forEach{indices->
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    indices.forEach{i->FilterChip(selected=i==period,onClick={period=i},label={Text(labels[i],style=MaterialTheme.typography.labelMedium)},modifier=Modifier.weight(1f))}
+    // The workspace header owns the title. A single horizontal row keeps the
+    // daily/period filters reachable without pushing the actual reports down.
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().testTag("report-period-row"),
+        horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically){
+        labels.forEachIndexed{i,label->
+            val active=period==i
+            val colors=MaterialTheme.colorScheme
+            Surface(color=if(active)colors.primaryContainer else colors.surface,shape=RoundedCornerShape(9.dp),
+                border=BorderStroke(1.dp,if(active)colors.primary else colors.outlineVariant),
+                modifier=Modifier.heightIn(min=44.dp).selectable(selected=active,role=Role.RadioButton,onClick={period=i}).testTag("report-period-"+i)){
+                Box(Modifier.padding(horizontal=11.dp,vertical=7.dp),contentAlignment=Alignment.Center){
+                    Text(label,style=MaterialTheme.typography.labelMedium,fontWeight=if(active)FontWeight.SemiBold else FontWeight.Normal,
+                        color=if(active)colors.onPrimaryContainer else colors.onSurface,maxLines=1)
                 }
             }
-            if(range!=null)Text(range.first.toString()+"  —  "+range.second.toString(),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+    if(range!=null&&period!=4){
+        val rangeText=if(range.first==range.second)range.first.toString() else range.first.toString()+"  —  "+range.second.toString()
+        Text(rangeText,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (period == 4) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -59,29 +76,33 @@ internal fun CashReports(savedIds: List<String>, store: CollectionStore, revisio
     CashTwoTabs("متبقي للتحصيل","متبقي للتوريد",tab){tab=it}
     if(tab==0){
         val pending=selected.filter{it.outstandingCustomers.signum()>0}
-        SectionTitle("متبقي للتحصيل · "+cashMoney(remittanceTotals(selected).customerDue))
-        if(pending.isEmpty())CashEmptyState("لا توجد مبالغ متبقية للتحصيل","كل فواتير الفترة مسددة أو لا توجد فواتير.")
+        CompactReportSectionTitle("متبقي للتحصيل",cashMoney(remittanceTotals(selected).customerDue))
+        if(pending.isEmpty())Text("لا توجد مبالغ متبقية للتحصيل؛ كل فواتير الفترة مسددة أو لا توجد فواتير.",
+            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         pending.forEach{sheet->key(sheet.id){
             var expanded by remember{mutableStateOf(true)}
-            Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
-                Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        TextButton(onClick={expanded=!expanded},modifier=Modifier.weight(1f),contentPadding=PaddingValues(2.dp)){Text("كشف "+sheet.number+"  "+if(expanded)"⌄" else "›")}
-                        Text(cashMoney(sheet.outstandingCustomers),color=MaterialTheme.colorScheme.error)
+            val colors=MaterialTheme.colorScheme
+            Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),colors=CardDefaults.cardColors(containerColor=colors.surface),border=BorderStroke(1.dp,colors.outlineVariant)){
+                Column(Modifier.padding(horizontal=9.dp,vertical=5.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                    Row(Modifier.fillMaxWidth().heightIn(min=44.dp).clickable(role=Role.Button,onClick={expanded=!expanded}).padding(vertical=2.dp),
+                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        Text("كشف "+sheet.number+"  "+if(expanded)"⌄" else "›",Modifier.weight(1f),
+                            style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold,color=colors.primary)
+                        Text(cashMoney(sheet.outstandingCustomers),style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.SemiBold,
+                            color=colors.error,textAlign=TextAlign.End)
                     }
                     if(expanded){
                         sheet.invoices.filter{it.remaining.signum()>0}.groupBy{it.customer.id}.values.forEach{invoices->
                             val name=invoices.first().customer.name
                             val due=invoices.fold(BigDecimal.ZERO){sum,i->sum+i.remaining}
                             CashDivider()
-                            TextButton(onClick={onOpen(sheet.id)},modifier=Modifier.fillMaxWidth(),contentPadding=PaddingValues(2.dp)){
-                                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                                    Column(Modifier.weight(1f)){
-                                        Text(name,color=MaterialTheme.colorScheme.onSurface)
-                                        Text(invoices.joinToString("، "){"فاتورة "+it.number},style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Text(cashMoney(due),color=MaterialTheme.colorScheme.error)
+                            Row(Modifier.fillMaxWidth().heightIn(min=44.dp).clickable(role=Role.Button,onClick={onOpen(sheet.id)}).padding(vertical=3.dp),
+                                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(1.dp)){
+                                    Text(name,style=MaterialTheme.typography.bodyMedium,color=colors.onSurface)
+                                    Text(invoices.joinToString("، "){"فاتورة "+it.number},style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
                                 }
+                                Text(cashMoney(due),style=MaterialTheme.typography.bodyMedium,color=colors.error,textAlign=TextAlign.End)
                             }
                         }
                     }
@@ -89,11 +110,13 @@ internal fun CashReports(savedIds: List<String>, store: CollectionStore, revisio
             }
         }}
     }else{
-        SectionTitle("متبقي للتوريد · "+cashMoney(remittanceTotals(selected).pending))
+        CompactReportSectionTitle("متبقي للتوريد",cashMoney(remittanceTotals(selected).pending))
         CashRemittanceSection(selected,onOpen,onRemit,onHistory,report=true)
     }
     var methods by remember{mutableStateOf(false)}
-    TextButton(onClick={methods=!methods},modifier=Modifier.fillMaxWidth()){Text("تفصيل التحصيل حسب الطريقة  "+if(methods)"⌄" else "›")}
+    TextButton(onClick={methods=!methods},modifier=Modifier.fillMaxWidth().heightIn(min=44.dp),contentPadding=PaddingValues(horizontal=4.dp,vertical=4.dp)){
+        Text("تفصيل التحصيل حسب الطريقة  "+if(methods)"⌄" else "›",style=MaterialTheme.typography.labelMedium)
+    }
     if(methods)FormGroup("تفصيل التحصيل حسب الطريقة") {
         val payments=rows.flatMap { it.payments }
         PaymentMethod.entries.forEach { method ->
@@ -101,5 +124,12 @@ internal fun CashReports(savedIds: List<String>, store: CollectionStore, revisio
             DetailLine(when(method){PaymentMethod.CASH->"نقدي";PaymentMethod.FAWRY->"فوري";PaymentMethod.OTHER->"أخرى"},cashMoney(value))
             if(paid.signum()>0)LinearProgressIndicator(progress={value.divide(paid,4,java.math.RoundingMode.HALF_UP).toFloat().coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth().height(4.dp))
         }
+    }
+}
+
+@Composable private fun CompactReportSectionTitle(label:String,value:String){
+    Row(Modifier.fillMaxWidth().padding(vertical=2.dp),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
+        Text(label,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold)
+        Text(value,style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.error,textAlign=TextAlign.End)
     }
 }
