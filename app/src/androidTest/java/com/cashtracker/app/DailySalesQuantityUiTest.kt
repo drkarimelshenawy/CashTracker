@@ -20,10 +20,11 @@ class DailySalesQuantityUiTest {
                 SalesQuantityRow(SalesReportRow(product,q),open,{open=true},{open=false},{q=it;value=it;true})
             }
         }
+        compose.onNodeWithTag("sales-number-1").assertExists()
         compose.onNodeWithTag("sales-quantity-"+product.id).performClick()
-        compose.onNodeWithTag("sales-whole-"+product.id).performTextReplacement("2")
+        compose.onNodeWithTag("sales-whole-"+product.id).performClick().performTextReplacement("2")
         compose.onNodeWithTag("sales-fraction-"+product.id+"-2").performClick()
-        compose.onNodeWithTag("sales-quantity-"+product.id).assertTextContains("2.5")
+        compose.onNodeWithTag("sales-quantity-"+product.id).assertTextContains("2 ½")
         compose.runOnIdle{assertEquals(10,value)}
     }
     @Test fun salesHomeCardMakesDailySalesReachable(){
