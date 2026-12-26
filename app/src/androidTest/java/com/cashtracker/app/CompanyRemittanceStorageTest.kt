@@ -46,4 +46,51 @@ class CompanyRemittanceStorageTest {
             assertEquals(0,BigDecimal("80").compareTo(deleted.pendingRemittance))
         }finally{image.delete();root.deleteRecursively()}
     }
+
+    @Test fun receiptDoesNotMoveTableOrSignaturesAndExtraReceiptGetsOwnPage(){
+        val base=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=File(base.cacheDir,"remittance-pdf-"+UUID.randomUUID()).apply{mkdirs()}
+        try{
+            val invoice=Invoice(customer=Customer(name="شركة تجريبية"),number="520",amount=BigDecimal("2000"),
+                payments=listOf(Payment(amount=BigDecimal("1200"),method=PaymentMethod.CASH)))
+            // Deliberately NOT equal: printed total must remain the sum of customer payments.
+            val sheet=CollectionSheet(number="12",agentName="مندوب تجريبي",agentCode="100",date=LocalDate.now(),invoices=listOf(invoice),
+                remittances=listOf(CompanyRemittance(amount=BigDecimal("700"))))
+            val photo=File(root,"receipt.png")
+            val dummy=Bitmap.createBitmap(240,480,Bitmap.Config.ARGB_8888)
+            dummy.eraseColor(android.graphics.Color.LTGRAY)
+            photo.outputStream().use{dummy.compress(Bitmap.CompressFormat.PNG,100,it)}
+            dummy.recycle()
+            val plain=File(root,"plain.pdf")
+            val attached=File(root,"attached.pdf")
+            val multiple=File(root,"multiple.pdf")
+            plain.outputStream().use{CollectionSheetPdf.write(base,sheet,it)}
+            attached.outputStream().use{CollectionSheetPdf.write(base,sheet,it,remittanceReceipts=listOf("وصل تجريبي" to photo))}
+            multiple.outputStream().use{CollectionSheetPdf.write(base,sheet,it,remittanceReceipts=listOf("وصل 1" to photo,"وصل 2" to photo))}
+            fun render(file:File,expectedPages:Int):Bitmap {
+                android.graphics.pdf.PdfRenderer(android.os.ParcelFileDescriptor.open(file,android.os.ParcelFileDescriptor.MODE_READ_ONLY)).use{renderer->
+                    assertEquals(expectedPages,renderer.pageCount)
+                    renderer.openPage(0).use{page->
+                        val bmp=Bitmap.createBitmap(page.width,page.height,Bitmap.Config.ARGB_8888)
+                        bmp.eraseColor(android.graphics.Color.WHITE)
+                        page.render(bmp,null,null,android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        return bmp
+                    }
+                }
+            }
+            val a=render(plain,1);val b=render(attached,1);val c=render(multiple,2)
+            try{
+                assertEquals(a.width,b.width);assertEquals(a.height,b.height)
+                // The original table top (after template shift) is about 215 pixels.
+                // Every pixel in the table, total row and signature area must be unchanged.
+                val count=a.width*(a.height-215)
+                val ap=IntArray(count);val bp=IntArray(count)
+                a.getPixels(ap,0,a.width,0,215,a.width,a.height-215)
+                b.getPixels(bp,0,b.width,0,215,b.width,b.height-215)
+                assertArrayEquals(ap,bp)
+                assertNotEquals(a.getPixel(100,100),b.getPixel(100,100))
+                assertEquals(BigDecimal("1200"),sheet.paid)
+            }finally{a.recycle();b.recycle();c.recycle()}
+        }finally{root.deleteRecursively()}
+    }
 }
