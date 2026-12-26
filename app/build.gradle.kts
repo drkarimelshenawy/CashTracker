@@ -3,6 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+// Public lease verification key only. Missing values intentionally lock this isolated integration branch.
+val licensingKid = providers.gradleProperty("cashtrackerLicensingKid").orNull.orEmpty()
+val licensingSpki = providers.gradleProperty("cashtrackerLicensingSpki").orNull.orEmpty()
+require(licensingKid.isEmpty() || licensingKid.matches(Regex("[A-Za-z0-9_-]{1,64}")))
+require(licensingSpki.isEmpty() || licensingSpki.matches(Regex("[A-Za-z0-9_-]{1,2048}")))
 val appCoreConfigured = providers.gradleProperty("cashtrackerAppCore").orNull == "true"
 if(appCoreConfigured) {
     val config = file("google-services.json")
@@ -28,6 +33,8 @@ android {
         versionCode = 10
         versionName = "1.0.9"
         buildConfigField("boolean","APPCORE_CONFIGURED",appCoreConfigured.toString())
+        buildConfigField("String","LICENSING_KID","\"$licensingKid\"")
+        buildConfigField("String","LICENSING_SPKI","\"$licensingSpki\"")
     }
     signingConfigs {
         val keyPath = System.getenv("CASHTRACKER_KEYSTORE")
@@ -59,6 +66,7 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging")
     implementation("androidx.core:core:1.16.0")
     implementation("com.google.android.gms:play-services-auth:22.0.0")
+    implementation("com.google.android.play:integrity:1.6.0")
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")

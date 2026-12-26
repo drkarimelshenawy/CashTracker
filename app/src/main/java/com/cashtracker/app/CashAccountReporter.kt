@@ -21,12 +21,15 @@ internal object CashAccountReporter {
             installed = true
         }
     }
+    internal fun appCheckToken():String {
+        installAttestation()
+        return Tasks.await(FirebaseAppCheck.getInstance(FirebaseApp.getInstance())
+            .getAppCheckToken(false),30,TimeUnit.SECONDS).token.also { check(it.isNotBlank()) }
+    }
     suspend fun register(c: Context, email: String, consent: Boolean): Boolean = withContext(Dispatchers.IO) {
         check(consent && AppCoreInstallation.configured())
         val identity = GoogleAccountSession.registryIdentityToken(c,email)
-        installAttestation()
-        val attestation = Tasks.await(FirebaseAppCheck.getInstance(FirebaseApp.getInstance())
-            .getAppCheckToken(false),30,TimeUnit.SECONDS).token
+        val attestation = appCheckToken()
         check(GoogleAccountSession.current(c)?.email?.equals(email,true)==true && attestation.isNotBlank())
         val connection=URL(CashAccountGatewayContract.ENDPOINT).openConnection() as HttpsURLConnection
         try {

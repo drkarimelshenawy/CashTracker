@@ -18,7 +18,7 @@ class CashVaultIsolationTest {
         val uidA="test-a-"+UUID.randomUUID();val uidB="test-b-"+UUID.randomUUID()
         var active=uidA
         fun workspace(uid:String,name:String)=CashVaultContext(base,CashVault.key(uid),
-            File(parent,name+"-data").apply{mkdirs()},File(parent,name+"-cache").apply{mkdirs()}){active==uid}
+            File(parent,name+"-data").apply{mkdirs()},File(parent,name+"-cache").apply{mkdirs()},{true}){active==uid}
         val a=workspace(uidA,"a")
         val b=workspace(uidB,"b")
         try{
@@ -85,6 +85,30 @@ class CashVaultIsolationTest {
             assertFalse(existing.exists());assertFalse(signature.exists())
             assertEquals("legacy",targetExisting.readText())
             assertEquals("signature",File(target,"agent-personal-signature.bin.bak").readText())
+        }finally{parent.deleteRecursively()}
+    }
+    @Test fun licenseLossBlocksEveryExistingScopeWithoutDeletingRecords(){
+        val base=InstrumentationRegistry.getInstrumentation().targetContext
+        val parent=File(base.cacheDir,"license-lock-test-"+UUID.randomUUID()).apply{mkdirs()}
+        var licensed=true
+        val scope=licensedStorageFixture(base,parent,allowed={licensed})
+        try{
+            val catalog=DailySalesStore(scope)
+            catalog.saveCatalog(DailySalesCatalog.companyTemplate(),emptyList())
+            val store=CollectionStore(scope)
+            assertTrue(store.ids().isEmpty())
+            val savedFile=File(scope.filesDir,"sales/catalog.json")
+            val before=savedFile.readBytes()
+            licensed=false
+            assertTrue(runCatching{scope.filesDir}.isFailure)
+            assertTrue(runCatching{scope.cacheDir}.isFailure)
+            assertTrue(runCatching{scope.contentResolver}.isFailure)
+            assertTrue(runCatching{store.ids()}.isFailure)
+            assertTrue(runCatching{catalog.catalog()}.isFailure)
+            assertTrue(runCatching{BackupExport.write(scope,java.io.ByteArrayOutputStream())}.isFailure)
+            licensed=true
+            assertArrayEquals(before,savedFile.readBytes())
+            assertEquals(86,catalog.catalog().size)
         }finally{parent.deleteRecursively()}
     }
 }

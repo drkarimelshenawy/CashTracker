@@ -79,6 +79,7 @@ internal object CashSyncPrefs {
         // by account A automatically operate on account B after a switch.
         listOf("ct_smart_sync","ct_smart_pending","ct_local_daily").forEach{wm.cancelUniqueWork(it)}
         val scope=CashVault.openOrNull(c)?:return
+        if(!CashLicenseRuntime.active(c)){pauseForAccountSwitch(c);return}
         val sync=workKey("ct_smart_sync",scope.ownerKey)
         val pending=workKey("ct_smart_pending",scope.ownerKey)
         val daily=workKey("ct_local_daily",scope.ownerKey)
@@ -87,6 +88,7 @@ internal object CashSyncPrefs {
         if(localAuto(scope))wm.enqueueUniquePeriodicWork(daily,ExistingPeriodicWorkPolicy.KEEP,PeriodicWorkRequestBuilder<CashLocalBackupWorker>(24,TimeUnit.HOURS).setInputData(workData(scope)).build()) else wm.cancelUniqueWork(daily)
     }
     fun queue(c:Context){
+        if(!CashLicenseRuntime.active(c))return
         val scope=CashVault.openOrNull(c)?:return
         if(automatic(scope))WorkManager.getInstance(c).enqueueUniqueWork(workKey("ct_smart_pending",scope.ownerKey),ExistingWorkPolicy.KEEP,OneTimeWorkRequestBuilder<CashSyncWorker>().setInputData(workData(scope)).setInitialDelay(30,TimeUnit.SECONDS).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
     }

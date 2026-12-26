@@ -23,6 +23,7 @@ internal object CashSyncCoordinator {
     }
     fun sync(context:Context, suppliedToken:String?=null)=synchronized(lock){
         val c=CashVault.open(context)
+        CashVault.checkActive(c)
         val a=GoogleAccountSession.current(c)?:throw DriveConsentRequired()
         check(CashSyncPrefs.linked(c));CashSyncPrefs.state(c,a.uid,"syncing")
         val temp=File.createTempFile("ctsync-",".stage",c.cacheDir);check(temp.delete()&&temp.mkdir())
@@ -103,7 +104,7 @@ internal object CashSyncCoordinator {
 class CashSyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
     override fun doWork():Result{
         val scope=CashVault.openOrNull(applicationContext)?:return Result.success()
-        if(scope.ownerKey!=inputData.getString(CashSyncPrefs.WORK_OWNER)||!CashSyncPrefs.automatic(scope))return Result.success()
+        if(!CashLicenseRuntime.active(applicationContext)||scope.ownerKey!=inputData.getString(CashSyncPrefs.WORK_OWNER)||!CashSyncPrefs.automatic(scope))return Result.success()
         return try{CashSyncCoordinator.sync(scope);Result.success()}
         catch(e:Exception){if(StorageReliability.retryable(e))Result.retry() else Result.success()}
     }
@@ -111,7 +112,7 @@ class CashSyncWorker(c:Context,p:WorkerParameters):Worker(c,p){
 class CashLocalBackupWorker(c:Context,p:WorkerParameters):Worker(c,p){
     override fun doWork():Result=try{
         val scope=CashVault.openOrNull(applicationContext)
-        if(scope!=null&&scope.ownerKey==inputData.getString(CashSyncPrefs.WORK_OWNER)&&CashSyncPrefs.localAuto(scope))CashLocalBackups.create(scope)
+        if(scope!=null&&CashLicenseRuntime.active(applicationContext)&&scope.ownerKey==inputData.getString(CashSyncPrefs.WORK_OWNER)&&CashSyncPrefs.localAuto(scope))CashLocalBackups.create(scope)
         Result.success()
     }catch(_:Exception){Result.retry()}
 }

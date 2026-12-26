@@ -111,6 +111,7 @@ internal object GoogleAccountSession {
         return requireNotNull(result.token).also{check(it.isNotBlank())}
     }
     suspend fun signOut(c:Context){
+        runCatching{CashLicenseRuntime.clearForSignOut(c)}
         if(verifiedForAccess(c)){CashSyncPrefs.unlink(c);CashSyncPrefs.pauseForAccountSwitch(c)}
         synchronized(CashDataLock.lock){
             if(AppCoreInstallation.configured())auth(c).signOut()

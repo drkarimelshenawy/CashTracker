@@ -16,10 +16,7 @@ class DailySalesStorageTest {
     @Test fun independentDailyTotalsRetainSnapshotsAndBackup(){
         val base=InstrumentationRegistry.getInstrumentation().targetContext
         val root=File(base.cacheDir,"sales-test-"+UUID.randomUUID()).apply{mkdirs()}
-        fun sandbox(name:String)=object:ContextWrapper(base){
-            override fun getFilesDir()=File(root,"$name-files").apply{mkdirs()}
-            override fun getCacheDir()=File(root,"$name-cache").apply{mkdirs()}
-        }
+        fun sandbox(name:String)=licensedStorageFixture(base,root,name)
         val context=sandbox("first")
         try{
             val store=DailySalesStore(context)
@@ -78,7 +75,7 @@ class DailySalesStorageTest {
         }
         val report=DailySalesReport("مندوب تجريبي","100",LocalDate.of(2026,12,26),rows,null)
         val pdf=File(base.cacheDir,"sales-preview.pdf")
-        pdf.outputStream().use{DailySalesPdf.write(base,report,it)}
+        pdf.outputStream().use{DailySalesPdf.write(licensedStorageFixture(base,File(base.cacheDir,"sales-preview-fixture").apply{mkdirs()}),report,it)}
         android.graphics.pdf.PdfRenderer(android.os.ParcelFileDescriptor.open(pdf,android.os.ParcelFileDescriptor.MODE_READ_ONLY)).use{renderer->
             assertEquals(2,renderer.pageCount)
             repeat(renderer.pageCount){i->renderer.openPage(i).use{page->

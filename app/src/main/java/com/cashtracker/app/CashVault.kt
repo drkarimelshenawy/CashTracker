@@ -12,14 +12,15 @@ import java.security.MessageDigest
  * immediately when its verified Firebase identity is no longer active. */
 internal class CashVaultContext internal constructor(
     base:Context, val ownerKey:String, private val dataRoot:File, private val transientRoot:File,
-    private val active:()->Boolean
+    private val businessAllowed:()->Boolean, private val active:()->Boolean
 ):ContextWrapper(base){
     init{require(ownerKey.matches(Regex("[0-9a-f]{64}")))}
     fun isActive()=active()
     fun requireActive(){check(isActive()){ "CashTracker account changed" }}
-    override fun getFilesDir():File {requireActive();return dataRoot}
-    override fun getCacheDir():File {requireActive();return transientRoot}
-    override fun getContentResolver():android.content.ContentResolver {requireActive();return super.getContentResolver()}
+    fun requireBusiness(){requireActive();check(businessAllowed()){ "CashTracker license required" }}
+    override fun getFilesDir():File {requireBusiness();return dataRoot}
+    override fun getCacheDir():File {requireBusiness();return transientRoot}
+    override fun getContentResolver():android.content.ContentResolver {requireBusiness();return super.getContentResolver()}
     override fun getSharedPreferences(name:String?,mode:Int):SharedPreferences {
         if(name!=null&&name in CashVault.scopedPreferences){requireActive();return super.getSharedPreferences(CashVault.prefName(name,ownerKey),mode)}
         return super.getSharedPreferences(name,mode)
@@ -40,7 +41,7 @@ internal object CashVault {
     fun ownerKey(c:Context):String?=(c as? CashVaultContext)?.ownerKey
     fun currentKey(c:Context):String?=GoogleAccountSession.verifiedFirebaseUid(raw(c))?.let(::key)
     fun valid(c:Context)=c !is CashVaultContext||c.isActive()
-    fun checkActive(c:Context){if(c is CashVaultContext)c.requireActive()}
+    fun checkActive(c:Context){if(c is CashVaultContext)c.requireBusiness() else CashLicenseRuntime.requireActive(c)}
     private fun ensureDir(f:File):File{check(f.isDirectory||f.mkdirs());return f}
 
     /** Freeze legacy ownership BEFORE any new credential flow. An anonymous or
@@ -101,7 +102,7 @@ internal object CashVault {
         val owner=key(uid)
         val root=ensureDir(File(ensureDir(File(context.filesDir,ROOT)),owner))
         val cache=ensureDir(File(ensureDir(File(context.cacheDir,CACHE_ROOT)),owner))
-        return CashVaultContext(context,owner,root,cache){GoogleAccountSession.verifiedFirebaseUid(context)==uid&&GoogleAccountSession.vaultSessionEpoch(context)==epoch}.also{it.requireActive()}
+        return CashVaultContext(context,owner,root,cache,{CashLicenseRuntime.active(context)}){GoogleAccountSession.verifiedFirebaseUid(context)==uid&&GoogleAccountSession.vaultSessionEpoch(context)==epoch}.also{it.requireActive()}
     }
     fun openOrNull(c:Context):CashVaultContext? {
         if(c is CashVaultContext)return c.takeIf{it.isActive()}

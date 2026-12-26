@@ -24,7 +24,7 @@ class CollectionPrintExtrasTest {
     @Test fun uploadedImageIsBoundToRepresentativeAndRemovable(){
         val base=InstrumentationRegistry.getInstrumentation().targetContext
         val root=File(base.cacheDir,"signature-test-"+UUID.randomUUID()).apply{mkdirs()}
-        val context=object:ContextWrapper(base){override fun getFilesDir()=File(root,"files").apply{mkdirs()}}
+        val context=licensedStorageFixture(base,root)
         val input=File.createTempFile("signature-test-",".png",File(base.cacheDir,"receipt-camera").apply{mkdirs()})
         try{
             // A fictitious geometric mark, not anyone's real signature.
@@ -48,10 +48,7 @@ class CollectionPrintExtrasTest {
     @Test fun closureAndSignatureStayOutsideEntriesAndTotalAndPngUsesSamePdf(){
         val base=InstrumentationRegistry.getInstrumentation().targetContext
         val root=File(base.cacheDir,"extras-test-"+UUID.randomUUID()).apply{mkdirs()}
-        val context=object:ContextWrapper(base){
-            override fun getFilesDir()=File(root,"files").apply{mkdirs()}
-            override fun getCacheDir()=File(root,"cache").apply{mkdirs()}
-        }
+        val context=licensedStorageFixture(base,root)
         try{
             val invoice=Invoice(customer=Customer(name="عميل تجريبي"),number="520",amount=BigDecimal("500"),payments=listOf(Payment(amount=BigDecimal("200"),method=PaymentMethod.CASH)))
             val sheet=CollectionSheet(number="12",agentName="مندوب تجريبي",agentCode="100",date=LocalDate.of(2026,12,26),invoices=listOf(invoice))

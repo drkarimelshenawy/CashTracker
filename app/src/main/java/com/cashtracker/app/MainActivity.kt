@@ -104,15 +104,23 @@ class MainActivity : ComponentActivity() {
                                 if(incoming?.action!=UpdateNoticeCenter.OPEN)updateSession.check(false)
                             }
                         }
-                        val workspace=remember(accountKey,onboarding){
-                            if(accountKey==null||onboarding||vaultFailed)null else runCatching{
+                        var licenseActive by remember(accountKey){mutableStateOf(false)}
+                        var licenseRefresh by remember { mutableIntStateOf(0) }
+                        LaunchedEffect(accountKey,onboarding,resumeTick,licenseRefresh,isForeground){
+                            while(accountKey!=null&&!onboarding&&isForeground){
+                                licenseActive=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){CashLicenseRuntime.active(this@MainActivity)}
+                                kotlinx.coroutines.delay(1000L)
+                            }
+                        }
+                        val workspace=remember(accountKey,onboarding,licenseActive){
+                            if(accountKey==null||onboarding||vaultFailed||!licenseActive)null else runCatching{
                                 CashVault.open(this@MainActivity).also{CashSyncArchive.recover(it);PermanentDeletion.recover(it)}
                             }.getOrNull()
                         }
                         if (showSplash) {
                             CashLaunchSplash()
                             BackHandler { showSplash = false }
-                        } else if(vaultFailed||(!onboarding&&accountKey!=null&&workspace==null)){
+                        } else if(vaultFailed||(!onboarding&&accountKey!=null&&licenseActive&&workspace==null)){
                             Box(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),contentAlignment=Alignment.Center){
                                 Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                                     Text("تعذر فتح مساحة بيانات الحساب",style=MaterialTheme.typography.titleLarge)
@@ -122,6 +130,9 @@ class MainActivity : ComponentActivity() {
                             }
                         } else if(onboarding || accountKey==null){
                             CashWelcome(this@MainActivity,isForeground){if(GoogleAccountSession.verifiedForAccess(this@MainActivity)){identityRevision++;onboarding=false}}
+                        } else if(!licenseActive){
+                            CashLicenseAccessScreen(this@MainActivity){licenseRefresh++;identityRevision++}
+                            CashUpdateDialog(true,updateSession)
                         } else {
                             val activeWorkspace=requireNotNull(workspace)
                             key(activeWorkspace.ownerKey){

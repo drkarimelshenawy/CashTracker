@@ -17,10 +17,7 @@ class CompanyRemittanceStorageTest {
     @Test fun createWithRealImageAndDeleteKeepsCustomerPayments(){
         val base=InstrumentationRegistry.getInstrumentation().targetContext
         val root=File(base.cacheDir,"remittance-test-"+UUID.randomUUID()).apply{mkdirs()}
-        val context=object:ContextWrapper(base){
-            override fun getFilesDir()=File(root,"files").apply{mkdirs()}
-            override fun getCacheDir()=File(root,"cache").apply{mkdirs()}
-        }
+        val context=licensedStorageFixture(base,root)
         val image=File.createTempFile("receipt-test-",".png",File(base.cacheDir,"receipt-camera").apply{mkdirs()})
         try{
             val bitmap=Bitmap.createBitmap(120,240,Bitmap.Config.ARGB_8888)
@@ -64,9 +61,9 @@ class CompanyRemittanceStorageTest {
             val plain=File(root,"plain.pdf")
             val attached=File(root,"attached.pdf")
             val multiple=File(root,"multiple.pdf")
-            plain.outputStream().use{CollectionSheetPdf.write(base,sheet,it)}
-            attached.outputStream().use{CollectionSheetPdf.write(base,sheet,it,remittanceReceipts=listOf("وصل تجريبي" to photo))}
-            multiple.outputStream().use{CollectionSheetPdf.write(base,sheet,it,remittanceReceipts=listOf("وصل 1" to photo,"وصل 2" to photo))}
+            plain.outputStream().use{CollectionSheetPdf.write(licensedStorageFixture(base,root),sheet,it)}
+            attached.outputStream().use{CollectionSheetPdf.write(licensedStorageFixture(base,root),sheet,it,remittanceReceipts=listOf("وصل تجريبي" to photo))}
+            multiple.outputStream().use{CollectionSheetPdf.write(licensedStorageFixture(base,root),sheet,it,remittanceReceipts=listOf("وصل 1" to photo,"وصل 2" to photo))}
             fun render(file:File,expectedPages:Int):Bitmap {
                 android.graphics.pdf.PdfRenderer(android.os.ParcelFileDescriptor.open(file,android.os.ParcelFileDescriptor.MODE_READ_ONLY)).use{renderer->
                     assertEquals(expectedPages,renderer.pageCount)
@@ -97,10 +94,7 @@ class CompanyRemittanceStorageTest {
     @Test fun catalogDeletionDoesNotChangeAnyFinancialRecordOrBringBackOldDirectoryEntry(){
         val base=InstrumentationRegistry.getInstrumentation().targetContext
         val root=File(base.cacheDir,"catalog-delete-test-"+UUID.randomUUID()).apply{mkdirs()}
-        val context=object:ContextWrapper(base){
-            override fun getFilesDir()=File(root,"files").apply{mkdirs()}
-            override fun getCacheDir()=File(root,"cache").apply{mkdirs()}
-        }
+        val context=licensedStorageFixture(base,root)
         try{
             val catalog=CustomerStore(context)
             val deleted=catalog.add("عميل 1");val other=catalog.add("عميل 2")
