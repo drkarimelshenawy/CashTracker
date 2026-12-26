@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.cashtracker.app.domain.*
@@ -95,7 +96,7 @@ internal fun parseRemittanceAmount(input:String):BigDecimal? {
     val sheets=listOf(current)+saved.filter{it.id!=current.id}.sortedByDescending{it.date}
     val pager=rememberPagerState(pageCount={sheets.size})
     LaunchedEffect(sheets.size){if(pager.currentPage>=sheets.size)pager.scrollToPage(sheets.lastIndex)}
-    HorizontalPager(state=pager,modifier=Modifier.fillMaxWidth(),verticalAlignment=Alignment.Top){page->
+    HorizontalPager(state=pager,modifier=Modifier.fillMaxWidth().testTag("home-collection-pager"),verticalAlignment=Alignment.Top){page->
         val sheet=sheets[page]
         CashLedgerSummary("فاتورة التحصيل الحالية · "+sheet.number.ifBlank{"بدون رقم"},sheet.total,sheet.paid,sheet.invoices.size,remittance=sheet,onRemit={onRemit(sheet)})
     }
