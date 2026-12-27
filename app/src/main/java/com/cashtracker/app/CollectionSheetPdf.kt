@@ -8,19 +8,29 @@ import java.io.OutputStream
 import java.io.File
 
 /** Explicit options for manually requested exports; automatic archives retain the unsigned default. */
-data class CollectionOutputOptions(val signaturePng:ByteArray?=null,val closeBlankRows:Boolean=false)
+data class CollectionOutputOptions(val signaturePng:ByteArray?=null,val closeBlankRows:Boolean=false,val invoicePhotos:List<Pair<String,File>> = emptyList())
 
 object CollectionSheetPdf {
     const val ROWS = MediterraneoTemplate.ROWS
 
+    /** Validate against the pinned account and exclude deleted/replaced attachments at export time. */
+    internal fun checkManualAttachments(context:android.content.Context,sheet:CollectionSheet,options:CollectionOutputOptions){
+        CashVault.checkActive(context)
+        if(options.invoicePhotos.isNotEmpty()){
+            val store=ReceiptStore(context,invoicePhotos=true)
+            val allowed=sheet.invoices.flatMap{store.list(it.id)}.toSet()
+            require(options.invoicePhotos.all{it.second in allowed&&it.second.isFile}){"Invoice photo is no longer available"}
+        }
+    }
+
     /** Both export and Android print must use the actual bundled company logo and print fonts. */
     fun write(context: android.content.Context, sheet: CollectionSheet, output: OutputStream, receipts: List<Pair<String, File>> = emptyList(), remittanceReceipts:List<Pair<String,File>> = emptyList(), options:CollectionOutputOptions = CollectionOutputOptions()) {
-        CashVault.checkActive(context)
+        checkManualAttachments(context,sheet,options)
         val logo = requireNotNull(BitmapFactory.decodeResource(context.resources, R.drawable.mediterraneo_logo)) { "Company logo missing" }
         var signature:Bitmap?=null
         try {
             signature=options.signaturePng?.let{requireNotNull(BitmapFactory.decodeByteArray(it,0,it.size)){"Signature image invalid"}}
-            writeForm(sheet, output, logo, context.resources.getFont(R.font.noto_sans_arabic_regular), context.resources.getFont(R.font.noto_sans_arabic_bold), receipts,remittanceReceipts,signature,options.closeBlankRows)
+            writeForm(sheet, output, logo, context.resources.getFont(R.font.noto_sans_arabic_regular), context.resources.getFont(R.font.noto_sans_arabic_bold), receipts,remittanceReceipts,signature,options.closeBlankRows,options.invoicePhotos)
         } finally { signature?.recycle();logo.recycle() }
     }
 
@@ -40,7 +50,7 @@ object CollectionSheetPdf {
         return if(right>=left&&bottom>=top)Rect(left,top,right+1,bottom+1) else null
     }
 
-    private fun writeForm(sheet: CollectionSheet, output: OutputStream, logo: Bitmap, regular: Typeface, bold: Typeface, receipts: List<Pair<String, File>>,remittanceReceipts:List<Pair<String,File>>,signature:Bitmap?,closeBlankRows:Boolean) {
+    private fun writeForm(sheet: CollectionSheet, output: OutputStream, logo: Bitmap, regular: Typeface, bold: Typeface, receipts: List<Pair<String, File>>,remittanceReceipts:List<Pair<String,File>>,signature:Bitmap?,closeBlankRows:Boolean,invoicePhotos:List<Pair<String,File>>) {
         val pages = sheet.pages(ROWS-1) // reserve last existing row, never change A4 table geometry
         val doc = PdfDocument()
         val t = MediterraneoTemplate
@@ -178,7 +188,7 @@ object CollectionSheetPdf {
                 doc.finishPage(page)
             }
             var pageNumber = pages.size
-            val annex=receipts.map{Triple("إيصال تحصيل",it.first,it.second)}+
+            val annex=invoicePhotos.map{Triple("صورة فاتورة",it.first,it.second)}+receipts.map{Triple("إيصال تحصيل",it.first,it.second)}+
                 remittanceReceipts.drop(1).map{Triple("وصل توريد",it.first,it.second)}
             annex.forEach { (kind,label, file) ->
                 val count = ReceiptPreview.pageCount(file)

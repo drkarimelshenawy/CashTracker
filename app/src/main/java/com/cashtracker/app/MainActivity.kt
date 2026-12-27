@@ -724,16 +724,22 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     var exportIncludeReceipts by remember { mutableStateOf(false) }
     var exportIncludeRemitReceipts by remember{mutableStateOf(false)}
     var exportOutputOptions by remember { mutableStateOf(CollectionOutputOptions()) }
+    var includeInvoicePhotos by remember { mutableStateOf(true) }
     var includeAgentSignature by remember { mutableStateOf(false) }
-    var closeBlankRows by remember { mutableStateOf(false) }
+    var closeBlankRows by remember { mutableStateOf(true) }
+    fun pdfInvoicePhotos(target:CollectionSheet,include:Boolean):List<Pair<String,File>> =
+        if(include)target.invoices.flatMap{invoice->
+            invoicePhotoStore.list(invoice.id).map{file->(invoice.customer.name+" — "+invoice.number) to file}
+        }else emptyList()
     fun manualOutputOptions(target:CollectionSheet)=CollectionOutputOptions(
         if(includeAgentSignature)requireNotNull(agentSignatureStore.matching(target.agentName,target.agentCode)){"Signature not available for this representative"}else null,
-        closeBlankRows
+        closeBlankRows,
+        pdfInvoicePhotos(target,includeInvoicePhotos)
     )
     var showPrintOptions by remember { mutableStateOf(false) }
     var printTarget by remember { mutableStateOf<CollectionSheet?>(null) }
     fun requestPrint(target:CollectionSheet){
-        includeReceipts=false;includeRemitReceipts=false;closeBlankRows=false
+        includeReceipts=false;includeRemitReceipts=false;closeBlankRows=true;includeInvoicePhotos=true
         includeAgentSignature=runCatching{agentSignatureStore.matching(target.agentName,target.agentCode)!=null}.getOrDefault(false)
         printTarget=target;showPrintOptions=true
     }
@@ -807,8 +813,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     // Generate the exact selected document once; save one independent PNG per PDF page.
     var pendingImageExport by remember{mutableStateOf<CollectionImageExport.Prepared?>(null)}
     val imageExportScope=rememberCoroutineScope()
+    var showImagePreview by remember{mutableStateOf(false)}
+    var imagePreparing by remember{mutableStateOf(false)}
     fun clearImageExport(){
-        pendingImageExport?.dispose();pendingImageExport=null;cloudBusy=false
+        showImagePreview=false;imagePreparing=false;pendingImageExport?.dispose();pendingImageExport=null;cloudBusy=false
     }
     DisposableEffect(Unit){onDispose{pendingImageExport?.dispose()}}
     val imageFilePicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")){uri->
@@ -831,19 +839,25 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     }
     fun startImageExport(target:CollectionSheet,receipts:Boolean,remitReceipts:Boolean,options:CollectionOutputOptions){
         if(cloudBusy)return
-        showPrintOptions=false;cloudBusy=true;notice=""
+        showPrintOptions=false;cloudBusy=true;imagePreparing=true;notice=""
         imageExportScope.launch{
             val result=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){runCatching{
                 CollectionImageExport.prepare(context,target,pdfReceipts(target,receipts),pdfRemittanceReceipts(target,remitReceipts),options)
             }}
             result.onSuccess{prepared->
                 pendingImageExport=prepared
-                runCatching{
-                    if(prepared.pages==1)imageFilePicker.launch(prepared.baseName+".png")
-                    else imageFolderPicker.launch(null)
-                }.onFailure{clearImageExport();notice="تعذر فتح مكان حفظ الصور"}
+                imagePreparing=false;showImagePreview=true
             }.onFailure{clearImageExport();notice="تعذر تجهيز صورة الكشف"}
         }
+    }
+    if(showImagePreview)pendingImageExport?.let{prepared->
+        CashDocumentImagePreview(prepared,onDismiss={clearImageExport()},onSave={
+            showImagePreview=false
+            runCatching{
+                if(prepared.pages==1)imageFilePicker.launch(prepared.baseName+".png")
+                else imageFolderPicker.launch(null)
+            }.onFailure{clearImageExport();notice="تعذر فتح مكان حفظ الصور"}
+        })
     }
     var section by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(if(defaultAgent.isBlank() || defaultCode.isBlank()) 8 else 3) }
     var editorReturn by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(3) }
@@ -867,7 +881,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     fun finishDeletion(){
         savedIds=store.ids();deletionRevision++;receiptRevision++;invoicePhotoRevision++
         previewFile=null;editInvoice=null;editPayment=null;additionalPayment=null
-        printTarget=null;exportSheet=null;exportOutputOptions=CollectionOutputOptions();pendingImageExport?.dispose();pendingImageExport=null;showPrintOptions=false;historyCustomer=null
+        printTarget=null;exportSheet=null;exportOutputOptions=CollectionOutputOptions();pendingImageExport?.dispose();pendingImageExport=null;showImagePreview=false;showPrintOptions=false;historyCustomer=null
         notice=if(CashSyncPrefs.linked(context))"تم الحذف محليًا؛ يلزم إكمال المزامنة لتنظيف نسخ Drive" else "تم الحذف النهائي من بيانات التطبيق"
     }
     pendingDelete?.let { (invoiceId,paymentId) ->
@@ -941,7 +955,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         if(saved!=null)CashRemittanceHistory(saved,receiptStore,{file->remitHistory=null;previewFile=file},{rid->
             require(!cloudBusy&&!deleting)
             store.deleteRemittance(id,rid);savedIds=store.ids();remittanceRevision++;deletionRevision++;receiptRevision++
-            printTarget=null;exportSheet=null;exportOutputOptions=CollectionOutputOptions();pendingImageExport?.dispose();pendingImageExport=null;showPrintOptions=false;previewFile=null
+            printTarget=null;exportSheet=null;exportOutputOptions=CollectionOutputOptions();pendingImageExport?.dispose();pendingImageExport=null;showImagePreview=false;showPrintOptions=false;previewFile=null
             notice="تم حذف التوريد وتحديث المتبقي"
         },{remitHistory=null})else LaunchedEffect(id){remitHistory=null}
     }
@@ -1124,6 +1138,10 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             Text("كشف "+selectedPrintSheet.number.ifBlank{"بدون رقم"}+" · A4",style=MaterialTheme.typography.titleSmall)
             Text(selectedPrintSheet.date.toString()+" · "+selectedPrintSheet.invoices.size+" فاتورة",style=MaterialTheme.typography.bodyMedium)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Checkbox(checked=includeInvoicePhotos,onCheckedChange={includeInvoicePhotos=it})
+                Text("إرفاق صور الفواتير",Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Checkbox(checked=includeReceipts,onCheckedChange={includeReceipts=it})
                 Text("إرفاق إيصالات التحصيل",Modifier.weight(1f))
             }
@@ -1154,7 +1172,7 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
             OutlinedButton(enabled=selectedPrintable&&!cloudBusy,onClick={
                 runCatching{startImageExport(selectedPrintSheet,includeReceipts,includeRemitReceipts,manualOutputOptions(selectedPrintSheet))}
                     .onFailure{notice="تعذر بدء حفظ الصور"}
-            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("حفظ الكشف كصورة PNG")}
+            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("معاينة وحفظ صور PNG")}
             OutlinedButton(enabled=selectedPrintable&&!cloudBusy&&googleAccount!=null,onClick={
                 runCatching{startDrivePdf(selectedPrintSheet,includeReceipts,includeRemitReceipts,manualOutputOptions(selectedPrintSheet))}
                     .onFailure{notice="تعذر بدء رفع PDF"}
@@ -1223,9 +1241,9 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         if(workingTitle!=null)CashWorkspaceHeader(workingTitle,::goBack,!cloudBusy)
         else CompactCashHeader(defaultAgent.ifBlank { googleAccount?.let{it.name.ifBlank{it.email}} ?: "الحساب" }, toggleAppearance, {if(!cloudBusy)section=11})
         if(section==3)CashBulletinBanner(foreground)
-        if(cloudBusy&&drivePdfRequest!=null){
+        if((cloudBusy&&drivePdfRequest!=null)||imagePreparing){
             LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text("جارٍ حفظ PDF على Google Drive…",modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),style=MaterialTheme.typography.bodySmall)
+            Text(if(imagePreparing)"جارٍ تجهيز صور الكشف…" else "جارٍ حفظ PDF على Google Drive…",modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),style=MaterialTheme.typography.bodySmall)
         }
         Box(Modifier.weight(1f).fillMaxWidth()){
         var postUpdateShowing by remember{mutableStateOf(false)}

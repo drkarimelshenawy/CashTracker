@@ -28,7 +28,8 @@ object CollectionPrint {
                 }
                 override fun onWrite(pages: Array<out PageRange>, destination: ParcelFileDescriptor, cancellationSignal: CancellationSignal, callback: WriteResultCallback) {
                     try {
-                        CashVault.checkActive(context)
+                        CollectionSheetPdf.checkManualAttachments(context,sheet,options)
+                        require(PermanentDeletion.read(context.filesDir).filter(sheet)==sheet)
                         if(cancellationSignal.isCanceled) { callback.onWriteCancelled(); return }
                         val all = (0 until count).all { i -> pages.any { i in it.start..it.end } }
                         if(!all) { callback.onWriteFailed("اختر جميع الصفحات للحفاظ على جودة النموذج"); return }

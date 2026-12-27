@@ -38,6 +38,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import java.time.LocalDate
 import java.util.UUID
 import com.cashtracker.app.DailySalesPolicy.Category
@@ -65,7 +68,23 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
     var importPending by remember{mutableStateOf<List<Product>?>(null)}
     var templateConfirm by remember{mutableStateOf(false)}
     var period by remember{mutableIntStateOf(2)}
-    var pdfTarget by remember{mutableStateOf<DailySalesReport?>(null)}
+    var pdfTarget by remember(context){mutableStateOf<DailySalesReport?>(null)}
+    var pdfSignature by remember(context){mutableStateOf<ByteArray?>(null)}
+    var outputTarget by remember(context){mutableStateOf<DailySalesReport?>(null)}
+    var signature by remember(context){mutableStateOf<ByteArray?>(null)}
+    var includeSignature by remember(context){mutableStateOf(true)}
+    var pendingImage by remember(context){mutableStateOf<CollectionImageExport.Prepared?>(null)}
+    var previewImage by remember(context){mutableStateOf(false)}
+    var outputBusy by remember(context){mutableStateOf(false)}
+    val outputScope=rememberCoroutineScope()
+    fun clearImages(){previewImage=false;pendingImage?.dispose();pendingImage=null;outputBusy=false}
+    DisposableEffect(context){onDispose{pendingImage?.dispose()}}
+    fun requestOutput(report:DailySalesReport){
+        if(outputBusy)return
+        signature=runCatching{AgentSignatureStore(context).matching(report.agentName,report.agentCode)}.getOrNull()
+        includeSignature=signature!=null
+        outputTarget=report
+    }
 
     fun updateReport(r:DailySalesReport):Boolean {
         return runCatching{store.save(r)}.onSuccess{saved->
@@ -99,16 +118,66 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
         }.onFailure{notify("تعذر قراءة قائمة Excel أو CSV. استخدم أعمدة اسم الصنف والتصنيف والعلامة التجارية.")}
     }
     val exportPdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->
-        val report=pdfTarget;pdfTarget=null
+        val report=pdfTarget;val sign=pdfSignature;pdfTarget=null;pdfSignature=null
         if(uri!=null&&report!=null)runCatching{
-            context.contentResolver.openOutputStream(uri)?.use{DailySalesPdf.write(context,report,it)}?:error("output")
+            CashVault.checkActive(context)
+            context.contentResolver.openOutputStream(uri,"wt")?.use{DailySalesPdf.write(context,report,it,sign)}?:error("output")
         }.onSuccess{notify("تم حفظ كشف المبيعات PDF")}.onFailure{notify("تعذر حفظ PDF")}
+        outputBusy=false
     }
-    fun print(report:DailySalesReport){
-        runCatching{DailySalesPdf.print(context,report)}.onFailure{notify("تعذر تجهيز كشف المبيعات للطباعة")}
+    val imageFilePicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")){uri->
+        val prepared=pendingImage
+        if(uri==null||prepared==null)clearImages()
+        else outputScope.launch{
+            val result=withContext(Dispatchers.IO){runCatching{CollectionImageExport.saveSingle(context,prepared,uri)}}
+            clearImages()
+            notify(if(result.isSuccess)"تم حفظ صورة كشف المبيعات" else "تعذر حفظ الصورة")
+        }
     }
-    fun export(report:DailySalesReport){
-        pdfTarget=report;exportPdf.launch("CashTracker-Sales-${report.date}.pdf")
+    val imageFolderPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri->
+        val prepared=pendingImage
+        if(uri==null||prepared==null)clearImages()
+        else outputScope.launch{
+            val result=withContext(Dispatchers.IO){runCatching{CollectionImageExport.saveAll(context,prepared,uri)}}
+            clearImages()
+            notify(if(result.isSuccess)"تم حفظ ${result.getOrThrow()} صور في المجلد المحدد" else "تعذر حفظ الصور")
+        }
+    }
+    fun startImages(report:DailySalesReport,sign:ByteArray?){
+        outputTarget=null;outputBusy=true
+        outputScope.launch{
+            val result=withContext(Dispatchers.IO){runCatching{CollectionImageExport.prepareSales(context,report,sign)}}
+            result.onSuccess{pendingImage=it;previewImage=true}
+                .onFailure{clearImages();notify("تعذر تجهيز صور كشف المبيعات")}
+        }
+    }
+    if(previewImage)pendingImage?.let{prepared->
+        CashDocumentImagePreview(prepared,onDismiss={clearImages()},onSave={
+            previewImage=false
+            runCatching{
+                if(prepared.pages==1)imageFilePicker.launch(prepared.baseName+".png") else imageFolderPicker.launch(null)
+            }.onFailure{clearImages();notify("تعذر فتح مكان حفظ الصور")}
+        })
+    }
+    outputTarget?.let{r->
+        AlertDialog(onDismissRequest={outputTarget=null},title={Text("تصدير وطباعة كشف المبيعات")},
+            text={Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text("كشف ${r.date} · A4",style=MaterialTheme.typography.titleSmall)
+                if(signature!=null)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(checked=includeSignature,onCheckedChange={includeSignature=it})
+                    Text("إرفاق توقيع المندوب")
+                }
+                Button(onClick={
+                    outputTarget=null
+                    runCatching{DailySalesPdf.print(context,r,signature.takeIf{includeSignature})}.onFailure{notify("تعذر تجهيز كشف المبيعات للطباعة")}
+                },modifier=Modifier.fillMaxWidth()){Text("معاينة وطباعة")}
+                OutlinedButton(onClick={
+                    outputTarget=null;pdfTarget=r;pdfSignature=signature.takeIf{includeSignature};outputBusy=true
+                    runCatching{exportPdf.launch("CashTracker-Sales-${r.date}.pdf")}
+                        .onFailure{pdfTarget=null;pdfSignature=null;outputBusy=false;notify("تعذر فتح مكان حفظ PDF")}
+                },modifier=Modifier.fillMaxWidth()){Text("حفظ PDF على الجهاز")}
+                OutlinedButton(onClick={startImages(r,signature.takeIf{includeSignature})},modifier=Modifier.fillMaxWidth()){Text("معاينة وحفظ صور PNG")}
+            }},confirmButton={TextButton(onClick={outputTarget=null}){Text("إلغاء")}})
     }
     if(templateConfirm)AlertDialog(onDismissRequest={templateConfirm=false},title={Text("إضافة قائمة الشركة الجاهزة؟")},text={Text("تضم 86 صنفًا بقواعد الوحدات والكسور المعتمدة. لن تُستبدل أي أصناف حالية أو كشوف قديمة.")},confirmButton={TextButton(onClick={
         templateConfirm=false;val old=catalogResult.getOrNull().orEmpty()
@@ -139,6 +208,7 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
     val exactNumber=queryNumber!=null&&shownProducts.any{number(it)==queryNumber}
     fun matches(p:Product)=if(exactNumber)number(p)==queryNumber else CatalogSearch.normalize(p.name).contains(CatalogSearch.normalize(query))
     Column(Modifier.fillMaxSize().padding(horizontal=10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+        if(outputBusy&&!previewImage)LinearProgressIndicator(Modifier.fillMaxWidth())
         Row(Modifier.fillMaxWidth().heightIn(min=40.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
             listOf("كشف اليوم","دليل الأصناف","سجل المبيعات").forEachIndexed{i,t->
                 Column(Modifier.weight(1f).clickable(role=Role.Tab){focus.clearFocus();expanded=null;tab=i;query="";group=null},horizontalAlignment=Alignment.CenterHorizontally){
@@ -227,7 +297,7 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
             }
             Row(Modifier.fillMaxWidth().padding(vertical=2.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 Button(onClick={focus.clearFocus();expanded=null;val r=reportResult.getOrNull()?:return@Button;if(updateReport(r))notify("تم حفظ كشف المبيعات")},modifier=Modifier.weight(1.2f).heightIn(min=42.dp),shape=RoundedCornerShape(9.dp),contentPadding=PaddingValues(horizontal=5.dp,vertical=4.dp),enabled=report.rows.isNotEmpty()){Text("حفظ الكشف")}
-                OutlinedButton(onClick={focus.clearFocus();reportResult.getOrNull()?.let{print(it)}},modifier=Modifier.weight(1f).heightIn(min=42.dp),shape=RoundedCornerShape(9.dp),contentPadding=PaddingValues(horizontal=5.dp,vertical=4.dp),enabled=report.rows.isNotEmpty()){Text("طباعة / PDF")}
+                OutlinedButton(onClick={focus.clearFocus();reportResult.getOrNull()?.let{requestOutput(it)}},modifier=Modifier.weight(1f).heightIn(min=42.dp),shape=RoundedCornerShape(9.dp),contentPadding=PaddingValues(horizontal=5.dp,vertical=4.dp),enabled=report.rows.isNotEmpty()&&!outputBusy){Text("تصدير / طباعة")}
             }
         }else if(tab==1){
             val visible=products.filter{(group==null||it.category==group)&&matches(it)}
@@ -264,8 +334,7 @@ internal fun CashDailySalesScreen(agentName:String,agentCode:String,syncRevision
                         Text(r.agentName,style=MaterialTheme.typography.bodySmall)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                             TextButton(onClick={reportResult=Result.success(r);tab=0;expanded=null;group=null;query=""}){Text("فتح الكشف")}
-                            TextButton(onClick={print(r)}){Text("طباعة")}
-                            TextButton(onClick={export(r)}){Text("حفظ PDF")}
+                            TextButton(onClick={requestOutput(r)},enabled=!outputBusy){Text("تصدير / طباعة")}
                         }
                     }
                 }}

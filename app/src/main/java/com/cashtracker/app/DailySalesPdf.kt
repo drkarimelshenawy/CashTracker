@@ -24,26 +24,29 @@ internal object DailySalesPdf {
         data class Header(val group:String):Row
         data class Item(val row:SalesReportRow):Row
     }
-    private fun pages(rows:List<SalesReportRow>):List<List<Row>>{
+    private fun pages(rows:List<SalesReportRow>,signed:Boolean):List<List<Row>>{
         if(rows.isEmpty())return listOf(emptyList())
         val pages=mutableListOf<List<Row>>();var current=mutableListOf<Row>();var lastGroup:String?=null
+        val groups=rows.map{it.product.printGroup.ifBlank{it.product.category.label}}
+        val singlePage=rows.size+1+groups.zipWithNext().count{(a,b)->a!=b}<=49
         rows.forEach { item ->
             val group=item.product.printGroup.ifBlank{item.product.category.label}
             // Reserve the header with at least one item. Repeat group headings on new pages.
-            if(current.size+(if(group==lastGroup)1 else 2)>49){pages.add(current);current=mutableListOf();lastGroup=null}
+            if(current.size+(if(group==lastGroup)1 else 2)>(if(signed&&(singlePage||pages.isNotEmpty()))46 else 49)){pages.add(current);current=mutableListOf();lastGroup=null}
             if(group!=lastGroup){current.add(Row.Header(group));lastGroup=group}
             current.add(Row.Item(item))
         }
         if(current.isNotEmpty())pages.add(current)
         return pages
     }
-    fun write(context:Context,report:DailySalesReport,output:OutputStream){
+    fun write(context:Context,report:DailySalesReport,output:OutputStream,signaturePng:ByteArray?=null){
         CashVault.checkActive(context)
         val regular=context.resources.getFont(R.font.noto_sans_arabic_regular)
         val bold=context.resources.getFont(R.font.noto_sans_arabic_bold)
+        val signature=signaturePng?.let{requireNotNull(android.graphics.BitmapFactory.decodeByteArray(it,0,it.size))}
         val document=PdfDocument()
         try{
-            val pages=pages(report.rows)
+            val pages=pages(report.rows,signature!=null)
             pages.forEachIndexed { index,rows ->
                 val page=document.startPage(PdfDocument.PageInfo.Builder(595,842,index+1).create())
                 val canvas=page.canvas;canvas.drawColor(Color.WHITE)
@@ -109,16 +112,22 @@ internal object DailySalesPdf {
                 }}
                 if(rows.isEmpty())header("")
                 canvas.drawLine(xs.first(),y,xs.last(),y,line)
+                if(signature!=null&&index==pages.lastIndex){
+                    drawText("توقيع المندوب",24f,783f,120f,14f,true,false,9f)
+                    val scale=minOf(112f/signature.width,26f/signature.height)
+                    val w=signature.width*scale;val h=signature.height*scale
+                    canvas.drawBitmap(signature,null,android.graphics.RectF(84f-w/2,798f,84f+w/2,798f+h),Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                }
                 drawText("${index+1} / ${pages.size}",493f,824f,78f,13f,false,false,8f)
                 document.finishPage(page)
             }
             document.writeTo(output)
-        }finally{document.close()}
+        }finally{document.close();signature?.recycle()}
     }
-    fun print(context:Context,report:DailySalesReport){
+    fun print(context:Context,report:DailySalesReport,signaturePng:ByteArray?=null){
         val f=File.createTempFile("sales-", ".pdf",context.cacheDir)
         try{
-            f.outputStream().use{write(context,report,it)}
+            f.outputStream().use{write(context,report,it,signaturePng)}
             val count=ReceiptPreview.pageCount(f)
             val manager=context.getSystemService(Context.PRINT_SERVICE) as PrintManager
             manager.print("CashTracker Sales",object:PrintDocumentAdapter(){
