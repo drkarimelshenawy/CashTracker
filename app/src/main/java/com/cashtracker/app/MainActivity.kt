@@ -205,7 +205,7 @@ private fun CashLaunchSplash() {
 @Composable
 private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.content.Intent?,consumeNotice:()->Unit,foreground:Boolean,onAccountChanged:()->Unit,toggleAppearance:()->Unit) {
     val context = LocalCashVault.current
-    val activity = LocalContext.current as ComponentActivity
+    val activity = requireNotNull(androidx.activity.compose.LocalActivity.current as? ComponentActivity)
     val finishInput=cashFinishInput()
     val store = remember(context) { CollectionStore(context) }
     val customerStore = remember(context) { CustomerStore(context) }
