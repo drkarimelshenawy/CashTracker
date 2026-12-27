@@ -66,7 +66,7 @@ internal object CashSyncArchive {
         require(sheets.all{markers.filter(it)==it})
         val customers=File(stage,"customers.json")
         if(customers.exists()){val a=JSONArray(customers.readText());require(PermanentDeletion.filterCatalog(a,markers).length()==a.length())}
-        require(files(stage).keys.none{n->val parts=n.split('/');parts.size>=3&&((parts[0]=="receipts"&&parts[1] in markers.payments)||(parts[0]=="invoice-photos"&&parts[1] in markers.invoices))})
+        require(files(stage).keys.none{n->val parts=n.split('/');n in markers.invoicePhotoPaths||parts.size>=3&&((parts[0]=="receipts"&&parts[1] in markers.payments)||(parts[0]=="invoice-photos"&&parts[1] in markers.invoices))})
         val numbers=sheets.map{collectionNumberKey(it.number)}.filter{it.isNotBlank()};require(numbers.size==numbers.distinct().size)
     }
     private fun copyAtomic(from:File,to:File){to.parentFile?.mkdirs();val atomic=AtomicFile(to);val out=atomic.startWrite();try{from.inputStream().use{it.copyTo(out)};atomic.finishWrite(out)}catch(e:Exception){atomic.failWrite(out);throw e}}

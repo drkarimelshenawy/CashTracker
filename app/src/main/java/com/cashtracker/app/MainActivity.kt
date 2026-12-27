@@ -377,6 +377,47 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
     var invoicePhotoTarget by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var invoicePhotoPending by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var invoicePhotoCameraPath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var invoicePhotoReplacement by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    data class PhotoOwner(val id:String,val file:File,val pending:Boolean)
+    data class PhotoEdit(val id:String,val pending:Boolean,val source:File,val old:File?,val fromExisting:Boolean)
+    var photoEditor by remember { mutableStateOf<PhotoEdit?>(null) }
+    var photoViewer by remember { mutableStateOf<PhotoOwner?>(null) }
+    var replaceChoice by remember { mutableStateOf<PhotoOwner?>(null) }
+    var photoPreparing by remember { mutableStateOf(false) }
+    var photoWorkingText by remember { mutableStateOf("جاري تجهيز الصورة") }
+    val photoScope=rememberCoroutineScope()
+    LaunchedEffect(context){kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){runCatching{InvoicePhotoIO.cleanAbandoned(context)}}}
+    val photoReady=invoicePhotoTarget==null && !photoPreparing && photoEditor==null
+    fun photoStore(pending:Boolean)=if(pending)pendingPhotoStore else invoicePhotoStore
+    fun ownsPhotoTarget(id:String,pending:Boolean)=if(pending)id==sheetId else invoices.any{it.id==id}
+    fun clearPhotoPicker(){invoicePhotoTarget=null;invoicePhotoPending=false;invoicePhotoReplacement=null}
+    fun preparePhoto(uri:android.net.Uri,id:String,pending:Boolean,old:File?,cameraFile:File?=null){
+        photoWorkingText="جاري تجهيز الصورة";photoPreparing=true
+        photoScope.launch{
+            var staged:File?=null
+            try{
+                require(ownsPhotoTarget(id,pending))
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){staged=InvoicePhotoIO.stage(context,uri)}
+                require(ownsPhotoTarget(id,pending));CashVault.checkActive(context)
+                photoEditor=PhotoEdit(id,pending,requireNotNull(staged),old,false);staged=null
+            }catch(e:Exception){notice="تعذر فتح صورة الفاتورة"}
+            finally{staged?.delete();cameraFile?.delete();photoPreparing=false}
+        }
+    }
+    fun editSavedPhoto(owner:PhotoOwner){
+        if(!photoReady)return
+        photoViewer=null;photoWorkingText="جاري تجهيز الصورة";photoPreparing=true
+        photoScope.launch{
+            var staged:File?=null
+            try{
+                require(ownsPhotoTarget(owner.id,owner.pending))
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){staged=photoStore(owner.pending).stageForEditing(owner.id,owner.file)}
+                require(ownsPhotoTarget(owner.id,owner.pending));CashVault.checkActive(context)
+                photoEditor=PhotoEdit(owner.id,owner.pending,requireNotNull(staged),owner.file,true);staged=null
+            }catch(e:Exception){notice="تعذر فتح الصورة للتعديل"}
+            finally{staged?.delete();photoPreparing=false}
+        }
+    }
     var invoicePhotoRevision by remember { mutableIntStateOf(0) }
     LaunchedEffect(syncRevision){
         savedIds=store.ids();customers=customerStore.read();receiptRevision++;invoicePhotoRevision++
@@ -393,45 +434,72 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         AlertDialog(onDismissRequest={pendingInvoicePhotoDelete=null},title={Text("حذف صورة الفاتورة؟")},
             text={Text("سيتم إزالة هذه الصورة فقط؛ الفاتورة ومبالغ التحصيل محفوظة.")},
             confirmButton={TextButton(onClick={
-                runCatching{(if(isPending)pendingPhotoStore else invoicePhotoStore).remove(invoiceId,file)}.onSuccess{invoicePhotoRevision++;notice="تم حذف الصورة"}.onFailure{notice="تعذر حذف الصورة"}
                 pendingInvoicePhotoDelete=null
+                photoWorkingText="جاري حذف الصورة";photoPreparing=true
+                photoScope.launch{
+                    try{
+                        require(ownsPhotoTarget(invoiceId,isPending))
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){photoStore(isPending).remove(invoiceId,file)}
+                        invoicePhotoRevision++;notice="تم حذف الصورة"
+                    }catch(e:Exception){notice="تعذر حذف الصورة"}finally{photoPreparing=false}
+                }
             }){Text("حذف")}},dismissButton={TextButton(onClick={pendingInvoicePhotoDelete=null}){Text("إلغاء")}})
     }
     val pickInvoicePhoto=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri ->
-        val id=invoicePhotoTarget
-        if(uri!=null&&id!=null)runCatching{(if(invoicePhotoPending)pendingPhotoStore else invoicePhotoStore).add(id,uri)}.onSuccess{
-            invoicePhotoRevision++;notice="تم إرفاق صورة الفاتورة"
-        }.onFailure{notice="تعذر حفظ صورة الفاتورة"}
-        invoicePhotoTarget=null;invoicePhotoPending=false
+        val id=invoicePhotoTarget;val pending=invoicePhotoPending;val old=invoicePhotoReplacement?.let{File(it)}
+        clearPhotoPicker()
+        if(uri!=null&&id!=null)preparePhoto(uri,id,pending,old)
     }
     val captureInvoicePhoto=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){success ->
         val file=invoicePhotoCameraPath?.let{File(it)}
-        val id=invoicePhotoTarget
-        try {
-            if(success&&file!=null&&id!=null){
-                val uri=androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".receipts",file)
-                (if(invoicePhotoPending)pendingPhotoStore else invoicePhotoStore).add(id,uri);invoicePhotoRevision++;notice="تم تصوير الفاتورة وحفظها"
-            }
-        }catch(e:Exception){notice="تعذر حفظ صورة الفاتورة"}
-        finally{file?.delete();invoicePhotoCameraPath=null;invoicePhotoTarget=null;invoicePhotoPending=false}
+        val id=invoicePhotoTarget;val pending=invoicePhotoPending;val old=invoicePhotoReplacement?.let{File(it)}
+        invoicePhotoCameraPath=null;clearPhotoPicker()
+        if(success&&file!=null&&id!=null){
+            runCatching{InvoicePhotoIO.uri(context,file)}.onSuccess{uri->preparePhoto(uri,id,pending,old,file)}.onFailure{file.delete();notice="تعذر فتح الصورة"}
+        }else file?.delete()
     }
-    fun addInvoicePhoto(id:String,fromCamera:Boolean,forDraft:Boolean=false){
-        if(invoicePhotoTarget!=null)return
+    fun addInvoicePhoto(id:String,fromCamera:Boolean,forDraft:Boolean=false,replace:File?=null){
+        if(!photoReady)return
         runCatching{
-            if(forDraft){require(id==sheetId);draftStore.save(draft)}
-            else{require(invoices.any{it.id==id});store.save(sheet);draftStore.save(draft);savedIds=store.ids()}
-            invoicePhotoTarget=id;invoicePhotoPending=forDraft
+            require(ownsPhotoTarget(id,forDraft))
+            if(replace!=null)require(replace in photoStore(forDraft).list(id))
+            if(forDraft){draftStore.save(draft)}
+            else{store.save(sheet);draftStore.save(draft);savedIds=store.ids()}
+            invoicePhotoTarget=id;invoicePhotoPending=forDraft;invoicePhotoReplacement=replace?.absolutePath
             if(fromCamera){
                 val dir=File(context.cacheDir,"receipt-camera").apply{mkdirs()}
                 val file=File.createTempFile("invoice-", ".jpg", dir)
                 invoicePhotoCameraPath=file.absolutePath
-                captureInvoicePhoto.launch(androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".receipts",file))
+                captureInvoicePhoto.launch(InvoicePhotoIO.uri(context,file))
             }else pickInvoicePhoto.launch(arrayOf("image/jpeg","image/png","image/webp"))
         }.onFailure{
-            invoicePhotoCameraPath?.let{File(it).delete()};invoicePhotoCameraPath=null;invoicePhotoTarget=null;invoicePhotoPending=false
+            invoicePhotoCameraPath?.let{File(it).delete()};invoicePhotoCameraPath=null;clearPhotoPicker()
             notice="تعذر حفظ الكشف أو فتح اختيار صورة الفاتورة"
         }
     }
+    photoEditor?.let{ edit ->
+        DisposableEffect(edit.source){onDispose{edit.source.delete()}}
+        InvoicePhotoEditor(edit.source,edit.fromExisting,onDismiss={photoEditor=null},onSave={result->
+            require(ownsPhotoTarget(edit.id,edit.pending))
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+                CashVault.checkActive(context)
+                val photos=photoStore(edit.pending)
+                val uri=InvoicePhotoIO.uri(context,result)
+                if(edit.old==null)photos.add(edit.id,uri) else photos.replace(edit.id,edit.old,uri)
+            }
+            invoicePhotoRevision++;notice=if(edit.old==null)"تم إرفاق صورة الفاتورة" else "تم تحديث صورة الفاتورة"
+            photoEditor=null
+        })
+    }
+    photoViewer?.let{ owner ->
+        InvoicePhotoViewer(owner.file,onDismiss={photoViewer=null},onEdit={editSavedPhoto(owner)},onReplace={photoViewer=null;replaceChoice=owner},onDelete={photoViewer=null;pendingInvoicePhotoDelete=Triple(owner.id,owner.file,owner.pending)})
+    }
+    replaceChoice?.let{ owner ->
+        AlertDialog(onDismissRequest={replaceChoice=null},title={Text("استبدال صورة الفاتورة")},text={Text("الصورة الحالية هتفضل محفوظة لحد اعتماد الصورة الجديدة.")},
+            confirmButton={TextButton(onClick={replaceChoice=null;addInvoicePhoto(owner.id,false,owner.pending,owner.file)}){Text("اختيار صورة")}},
+            dismissButton={Row{TextButton(onClick={replaceChoice=null;addInvoicePhoto(owner.id,true,owner.pending,owner.file)}){Text("تصوير")};TextButton(onClick={replaceChoice=null}){Text("إلغاء")}}})
+    }
+    if(photoPreparing)AlertDialog(onDismissRequest={},title={Text(photoWorkingText)},text={Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){CircularProgressIndicator(Modifier.size(24.dp));Text("لحظات…")}},confirmButton={})
     var backupEncrypt by remember { mutableStateOf(false) }
     var backupPassword by remember { mutableStateOf("") }
     var cloudBusy by remember { mutableStateOf(false) }
@@ -1417,15 +1485,12 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
         Surface(shape=RoundedCornerShape(8.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),color=MaterialTheme.colorScheme.surface){
             Row(Modifier.fillMaxWidth().padding(5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
                 Text("صورة الفاتورة"+if(pendingPhotos.isNotEmpty())" ("+pendingPhotos.size+")" else "",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
-                OutlinedButton(onClick={finishInput();addInvoicePhoto(sheetId,false,true)},enabled=invoicePhotoTarget==null,contentPadding=PaddingValues(5.dp),shape=RoundedCornerShape(7.dp)){Text("اختيار صورة",style=MaterialTheme.typography.labelSmall)}
-                OutlinedButton(onClick={finishInput();addInvoicePhoto(sheetId,true,true)},enabled=invoicePhotoTarget==null,contentPadding=PaddingValues(5.dp),shape=RoundedCornerShape(7.dp)){Text("تصوير",style=MaterialTheme.typography.labelSmall)}
+                OutlinedButton(onClick={finishInput();addInvoicePhoto(sheetId,false,true)},enabled=photoReady,contentPadding=PaddingValues(5.dp),shape=RoundedCornerShape(7.dp)){Text("اختيار صورة",style=MaterialTheme.typography.labelSmall)}
+                OutlinedButton(onClick={finishInput();addInvoicePhoto(sheetId,true,true)},enabled=photoReady,contentPadding=PaddingValues(5.dp),shape=RoundedCornerShape(7.dp)){Text("تصوير",style=MaterialTheme.typography.labelSmall)}
             }
         }
         pendingPhotos.forEachIndexed{index,file->
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                TextButton(onClick={previewFile=file},modifier=Modifier.weight(1f)){Text("صورة "+(index+1))}
-                TextButton(onClick={pendingInvoicePhotoDelete=Triple(sheetId,file,true)}){Text("إزالة",color=MaterialTheme.colorScheme.error)}
-            }
+            InvoicePhotoAttachmentRow(file,index,onOpen={photoViewer=PhotoOwner(sheetId,file,true)},onDelete={pendingInvoicePhotoDelete=Triple(sheetId,file,true)})
         }
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
         }
@@ -1457,16 +1522,13 @@ private fun CollectionEditor(updateSession:CashUpdateSession,incoming:android.co
                     TextButton(onClick={expandedInvoice=if(expanded)null else invoice.id},contentPadding=PaddingValues(horizontal=4.dp,vertical=2.dp)){Text(if(expanded)"إخفاء التفاصيل" else "عرض الدفعات والمرفقات والتفاصيل"+if(invoicePhotos.isNotEmpty())" ("+invoicePhotos.size+")" else "",style=MaterialTheme.typography.labelMedium)}
                     if(expanded){
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        TextButton(onClick={addInvoicePhoto(invoice.id,false)},enabled=invoicePhotoTarget==null){Text("إرفاق صورة فاتورة")}
-                        TextButton(onClick={addInvoicePhoto(invoice.id,true)},enabled=invoicePhotoTarget==null){Text("تصوير")}
+                        TextButton(onClick={addInvoicePhoto(invoice.id,false)},enabled=photoReady){Text("إرفاق صورة فاتورة")}
+                        TextButton(onClick={addInvoicePhoto(invoice.id,true)},enabled=photoReady){Text("تصوير")}
                     }
                     if(invoicePhotos.isNotEmpty()){
                         SectionTitle("صور الفاتورة")
                         invoicePhotos.forEachIndexed{index,file->
-                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                                TextButton(onClick={previewFile=file},modifier=Modifier.weight(1f)){Text("عرض صورة "+(index+1))}
-                                TextButton(onClick={pendingInvoicePhotoDelete=Triple(invoice.id,file,false)}){Text("حذف الصورة",color=MaterialTheme.colorScheme.error)}
-                            }
+                            InvoicePhotoAttachmentRow(file,index,onOpen={photoViewer=PhotoOwner(invoice.id,file,false)},onDelete={pendingInvoicePhotoDelete=Triple(invoice.id,file,false)})
                         }
                         CashDivider()
                     }

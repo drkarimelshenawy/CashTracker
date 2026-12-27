@@ -10,7 +10,12 @@ class ReceiptStore(private val context: Context, private val invoicePhotos:Boole
         require(paymentId.matches(Regex("[a-zA-Z0-9-]{1,80}")))
         return File(context.filesDir, (if(staged)"pending-invoice-photos" else if(invoicePhotos)"invoice-photos" else "receipts")+"/$paymentId").apply { mkdirs() }
     }
-    fun list(paymentId: String): List<File> = synchronized(CashDataLock.lock) { if(paymentId in PermanentDeletion.read(context.filesDir).let{if(staged)it.sheets else if(invoicePhotos)it.invoices else it.payments}) emptyList() else directory(paymentId).listFiles().orEmpty().filter { it.isFile && !it.name.endsWith(".tmp") }.sortedBy { it.name } }
+    private fun path(ownerId:String,file:File)="invoice-photos/$ownerId/${file.name}"
+    fun list(paymentId: String): List<File> = synchronized(CashDataLock.lock) {
+        val deleted=PermanentDeletion.read(context.filesDir)
+        if(paymentId in (if(staged)deleted.sheets else if(invoicePhotos)deleted.invoices else deleted.payments))emptyList()
+        else directory(paymentId).listFiles().orEmpty().filter { it.isFile && !it.name.endsWith(".tmp") && (staged||!invoicePhotos||path(paymentId,it) !in deleted.invoicePhotoPaths) }.sortedBy { it.name }
+    }
     @Synchronized fun add(paymentId: String, uri: Uri): File = synchronized(CashDataLock.lock) {
         CashVault.checkActive(context)
         val deleted=PermanentDeletion.read(context.filesDir)
@@ -40,16 +45,54 @@ class ReceiptStore(private val context: Context, private val invoicePhotos:Boole
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
             val target = File(dir,"$hash.$ext")
+            if(invoicePhotos&&!staged)require(path(paymentId,target) !in deleted.invoicePhotoPaths){"Previously removed image"}
+            CashVault.checkActive(context)
             if (!target.exists()) check(tmp.renameTo(target))
             if(!staged)runCatching{CashSyncPrefs.queue(context)}
             return@synchronized target
         } finally { tmp.delete() }
     }
-    @Synchronized fun remove(ownerId:String,file:File)=synchronized(CashDataLock.lock){
-        CashVault.checkActive(context)
+    private fun requireOwned(ownerId:String,file:File) {
         val dir=directory(ownerId).canonicalFile
         require(file.canonicalFile.parentFile==dir && file in list(ownerId))
-        check(file.delete());if(!staged)runCatching{CashSyncPrefs.queue(context)}
+    }
+    @Synchronized fun stageForEditing(ownerId:String,file:File):File=synchronized(CashDataLock.lock){
+        CashVault.checkActive(context);require(invoicePhotos);requireOwned(ownerId,file)
+        InvoicePhotoIO.stageExisting(context,file)
+    }
+    private fun eraseOwned(ownerId:String,file:File) {
+        if(invoicePhotos&&!staged){
+            val root=context.filesDir
+            val marker=PermanentDeletion.read(root)+DeletedIds(invoicePhotoPaths=setOf(path(ownerId,file)))
+            PermanentDeletion.persist(root,marker)
+            // The committed identity hides this image even if cleanup is interrupted.
+            // Existing startup/export recovery scrubs the file and old local archives.
+            runCatching{PermanentDeletion.scrub(root,marker)}
+            runCatching{PermanentDeletion.scrubArchives(root)}
+        }else check(file.delete())
+        if(!staged)runCatching{CashSyncPrefs.queue(context)}
+    }
+    @Synchronized fun remove(ownerId:String,file:File)=synchronized(CashDataLock.lock){
+        CashVault.checkActive(context);requireOwned(ownerId,file)
+        if(invoicePhotos&&!staged)CashSyncArchive.recover(context)
+        requireOwned(ownerId,file);eraseOwned(ownerId,file)
+    }
+    /** Validate/store the replacement before retiring the original. Same-content edit is a no-op. */
+    @Synchronized fun replace(ownerId:String,old:File,uri:Uri):File=synchronized(CashDataLock.lock){
+        CashVault.checkActive(context);require(invoicePhotos)
+        if(!staged)CashSyncArchive.recover(context)
+        requireOwned(ownerId,old)
+        val before=list(ownerId).toSet()
+        val replacement=add(ownerId,uri)
+        if(replacement==old)return@synchronized old
+        try{
+            CashVault.checkActive(context);requireOwned(ownerId,old)
+            eraseOwned(ownerId,old)
+        }catch(e:Exception){
+            if(replacement !in before)replacement.delete()
+            throw e
+        }
+        replacement
     }
     /** Move only this draft's verified images to the new invoice ID; never save a collection early. */
     @Synchronized fun promote(ownerId:String,invoiceId:String):Boolean=synchronized(CashDataLock.lock){

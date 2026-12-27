@@ -16,10 +16,11 @@ internal data class DeletedIds(
     val invoices:Set<String> = emptySet(),
     val payments:Set<String> = emptySet(),
     val affectedSheets:Set<String> = emptySet(),
-    val catalogCustomers:Set<String> = emptySet()
+    val catalogCustomers:Set<String> = emptySet(),
+    val invoicePhotoPaths:Set<String> = emptySet()
 ) {
-    init { require((sheets+invoices+payments+affectedSheets+catalogCustomers).all{CashPdfExportPolicy.validSheetId(it)}) }
-    operator fun plus(other:DeletedIds)=DeletedIds(sheets+other.sheets,invoices+other.invoices,payments+other.payments,affectedSheets+other.affectedSheets,catalogCustomers+other.catalogCustomers)
+    init { require((sheets+invoices+payments+affectedSheets+catalogCustomers).all{CashPdfExportPolicy.validSheetId(it)}); require(invoicePhotoPaths.all(::validInvoicePhotoPath)) }
+    operator fun plus(other:DeletedIds)=DeletedIds(sheets+other.sheets,invoices+other.invoices,payments+other.payments,affectedSheets+other.affectedSheets,catalogCustomers+other.catalogCustomers,invoicePhotoPaths+other.invoicePhotoPaths)
     fun filter(sheet:CollectionSheet):CollectionSheet? = if(sheet.id in sheets)null else sheet.copy(
         invoices=sheet.invoices.filterNot{it.id in invoices}.map{it.copy(payments=it.payments.filterNot{p->p.id in payments})},remittances=sheet.remittances.filterNot{it.id in payments})
     fun descendants(sheet:CollectionSheet):DeletedIds {
@@ -27,15 +28,17 @@ internal data class DeletedIds(
         return copy(invoices=invoices+removed.map{it.id},payments=payments+removed.flatMap{it.payments}.map{it.id}+(if(sheet.id in sheets)sheet.remittances.map{it.id}else emptyList()))
     }
     fun json()=JSONObject().put("schema",1).put("sheets",JSONArray(sheets.sorted())).put("invoices",JSONArray(invoices.sorted()))
-        .put("payments",JSONArray(payments.sorted())).put("affectedSheets",JSONArray(affectedSheets.sorted())).apply{if(catalogCustomers.isNotEmpty())put("catalogCustomers",JSONArray(catalogCustomers.sorted()))}
+        .put("payments",JSONArray(payments.sorted())).put("affectedSheets",JSONArray(affectedSheets.sorted())).apply{if(catalogCustomers.isNotEmpty())put("catalogCustomers",JSONArray(catalogCustomers.sorted()));if(invoicePhotoPaths.isNotEmpty())put("invoicePhotoPaths",JSONArray(invoicePhotoPaths.sorted()))}
     companion object {
+        fun validInvoicePhotoPath(path:String)=path.matches(Regex("invoice-photos/[A-Za-z0-9-]{1,80}/[a-f0-9]{64}\\.(jpg|png|webp)"))
         fun parse(j:JSONObject):DeletedIds {
             require(j.getInt("schema")==1)
             fun ids(key:String):Set<String> {
                 val a=j.getJSONArray(key);require(a.length()<=300000)
                 return (0 until a.length()).map{a.getString(it).also{id->require(CashPdfExportPolicy.validSheetId(id))}}.toSet()
             }
-            return DeletedIds(ids("sheets"),ids("invoices"),ids("payments"),ids("affectedSheets"),if(j.has("catalogCustomers"))ids("catalogCustomers")else emptySet())
+            val photoPaths=if(j.has("invoicePhotoPaths")){val a=j.getJSONArray("invoicePhotoPaths");require(a.length()<=300000);(0 until a.length()).map{a.getString(it).also{path->require(validInvoicePhotoPath(path))}}.toSet()}else emptySet()
+            return DeletedIds(ids("sheets"),ids("invoices"),ids("payments"),ids("affectedSheets"),if(j.has("catalogCustomers"))ids("catalogCustomers")else emptySet(),photoPaths)
         }
     }
 }
@@ -109,6 +112,7 @@ internal object PermanentDeletion {
         expanded.payments.forEach{remove(File(root,"receipts/$it"))}
         expanded.invoices.forEach{remove(File(root,"invoice-photos/$it"))}
         expanded.sheets.forEach{remove(File(root,"pending-invoice-photos/$it"))}
+        expanded.invoicePhotoPaths.forEach{remove(File(root,it))}
     }
     /** Rewrite app-owned ZIP history in place without removing unrelated historical records. */
     fun scrubArchives(root:File) {
@@ -129,6 +133,7 @@ internal object PermanentDeletion {
                         ZipOutputStream(temp.outputStream()).use{out->
                             entries.filterNot{it.name==FILE}.forEach entryLoop@{entry->
                                 val n=entry.name;val parts=n.split('/')
+                                if(n in expanded.invoicePhotoPaths)return@entryLoop
                                 if(parts.size>=3&&((parts[0]=="receipts"&&parts[1] in expanded.payments)||(parts[0]=="invoice-photos"&&parts[1] in expanded.invoices)))return@entryLoop
                                 val j=records[n]
                                 if(n=="customers.json"&&expanded.catalogCustomers.isNotEmpty()){
