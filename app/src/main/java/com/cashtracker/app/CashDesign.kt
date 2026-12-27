@@ -287,7 +287,8 @@ internal fun cashMoney(value: BigDecimal): String =
         val fraction=if(total.signum()>0)paid.divide(total,4,RoundingMode.HALF_UP).toFloat().coerceIn(0f,1f) else 0f
         Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),colors=CardDefaults.cardColors(containerColor=navy,contentColor=Color.White)){
             BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=10.dp)){
-                val stacked=maxWidth<250.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.35f
+                val availableWidth=maxWidth
+                val stacked=availableWidth<250.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.35f
                 Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
                         Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold,color=Color.White)
@@ -346,7 +347,7 @@ internal fun cashMoney(value: BigDecimal): String =
                         // No disabled placeholder: fully supplied or empty reports end at the status.
                         val canRemit=onRemit!=null&&remittance.pendingRemittance.signum()>0
                         if(canRemit){
-                            if(stacked||maxWidth<290.dp){
+                            if(stacked||availableWidth<290.dp){
                                 RemittanceBadge(remittance)
                                 HomeLedgerRemittanceButton(Modifier.fillMaxWidth(),onRemit!!)
                             }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
@@ -423,7 +424,8 @@ internal fun cashMoney(value: BigDecimal): String =
          border=BorderStroke(1.dp,colors.outlineVariant)){
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp)){
             val fontScale=androidx.compose.ui.platform.LocalDensity.current.fontScale
-            val stacked=maxWidth<250.dp||fontScale>1.35f
+            val availableWidth=maxWidth
+            val stacked=availableWidth<250.dp||fontScale>1.35f
             Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
                     Text("كشف "+sheet.number.ifBlank{"بدون رقم"},Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold)
@@ -442,7 +444,7 @@ internal fun cashMoney(value: BigDecimal): String =
                         DetailLine("المحصل",cashMoney(sheet.paid))
                         DetailLine("متبقي على العملاء",cashMoney(sheet.outstandingCustomers))
                     }
-                }else if(hasRemittance&&maxWidth>=320.dp&&fontScale<=1.2f){
+                }else if(hasRemittance&&availableWidth>=320.dp&&fontScale<=1.2f){
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                         HomeLedgerMetric("إجمالي الفواتير",cashMoney(sheet.total),Modifier.weight(1f),colors.onSurface,colors.onSurfaceVariant)
                         HomeLedgerMetric("المحصل",cashMoney(sheet.paid),Modifier.weight(1f),colors.primary,colors.onSurfaceVariant)
@@ -471,8 +473,8 @@ internal fun cashMoney(value: BigDecimal): String =
                 if(actions.isNotEmpty()){
                     val columns=when{
                         stacked->1
-                        actions.size==4&&maxWidth>=350.dp&&fontScale<=1.1f->4
-                        actions.size==3&&maxWidth>=280.dp&&fontScale<=1.2f->3
+                        actions.size==4&&availableWidth>=350.dp&&fontScale<=1.1f->4
+                        actions.size==3&&availableWidth>=280.dp&&fontScale<=1.2f->3
                         else->2
                     }
                     actions.chunked(columns).forEach{items->
