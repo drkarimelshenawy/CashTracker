@@ -14,6 +14,13 @@ public final class LicenseAccessPolicyTest {
   for(String code:new String[]{"revoked","suspended","expired","license_not_found","device_retired","device_reset_pending","account_mismatch","update_required"})check(authoritativeDenial(403,code));
   for(String code:new String[]{"challenge_invalid","device_untrusted","wrong_application","invalid_code","unknown","verification_unavailable"})check(!authoritativeDenial(403,code));
   check(!authoritativeDenial(503,"revoked"));check(!authoritativeDenial(429,"revoked"));check(!authoritativeDenial(200,"revoked"));
+  check(shouldRequestAutomaticTrial("activate","",null,13));
+  check(!shouldRequestAutomaticTrial("activate","",null,12));
+  check(!shouldRequestAutomaticTrial("activate","manual-code",null,13));
+  check(!shouldRequestAutomaticTrial("activate","","prior-license",13));
+  check(!shouldRequestAutomaticTrial("renew","","prior-license",13));
+  check(!authoritativeDenial(403,"trial_disabled"));
+  check(!authoritativeDenial(403,"trial_already_used"));
   System.out.println("PASS "+n+" local access policy checks");
  }
 }

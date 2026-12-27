@@ -64,6 +64,7 @@ import kotlinx.coroutines.withContext
     var busy by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
     var verified by remember{mutableStateOf(false)}
+    var trialInfo by remember{mutableStateOf<com.cashtracker.app.licensing.LeaseGate.DisplayInfo?>(null)}
     var leave by remember{mutableStateOf<String?>(null)}
     var supportFallback by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
@@ -95,13 +96,17 @@ import kotlinx.coroutines.withContext
             }
             if(GoogleAccountSession.vaultSessionEpoch(activity)!=epoch)return@LaunchedEffect
             if(accepted){
+                trialInfo=withContext(Dispatchers.IO){CashLicenseRuntime.settingsInfo(activity)?.lease?.takeIf{it.automaticTrial}}
+                if(GoogleAccountSession.vaultSessionEpoch(activity)!=epoch)return@LaunchedEffect
                 verified=true
                 CashSyncPrefs.schedule(activity)
-                delay(450)
-                onChanged()
+                delay(if(trialInfo!=null)2000L else 450L)
+                if(withContext(Dispatchers.IO){CashLoginVerificationPolicy.verified(epoch,GoogleAccountSession.vaultSessionEpoch(activity),CashLicenseRuntime.active(activity))})onChanged()
+                else { verified=false;trialInfo=null }
             }
         } finally { busy=false }
     }
+    if(verified&&trialInfo!=null)CashLicenseLoginCheckDialog(true,trialInfo)
     if(leave!=null){
         val changing=leave=="change"
         AlertDialog(onDismissRequest={if(!busy)leave=null},
@@ -229,10 +234,12 @@ import kotlinx.coroutines.withContext
                             if(result.getOrDefault(false)){
                                 // This visual confirmation is only displayed after the runtime has
                                 // verified and saved the signed lease, never from a UI assumption.
+                                trialInfo=withContext(Dispatchers.IO){CashLicenseRuntime.settingsInfo(activity)?.lease?.takeIf{it.automaticTrial}}
                                 verified=true
                                 CashSyncPrefs.schedule(activity)
-                                delay(450)
-                                onChanged()
+                                delay(if(trialInfo!=null)2000L else 450L)
+                                if(withContext(Dispatchers.IO){CashLoginVerificationPolicy.verified(accountEpoch,GoogleAccountSession.vaultSessionEpoch(activity),CashLicenseRuntime.active(activity))})onChanged()
+                                else {verified=false;trialInfo=null;busy=false}
                             }else{
                                 busy=false
                                 message="تعذر تأكيد الترخيص. راجع الحساب أو الكود أو الاتصال وحاول مرة أخرى."

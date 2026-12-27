@@ -74,6 +74,7 @@ public final class LicenseApi {
         request.getJSONObject("attestation").put("integrityToken",integrity.request(value,device.deviceId()));
         if("renew".equals(action)){if(licenseId==null||!licenseId.matches("[A-Za-z0-9_-]{32}"))throw new IllegalArgumentException("license ID");request.put("licenseId",licenseId);}
         else if(code!=null&&!code.isEmpty())request.put("code",code);
+        else if(LicenseAccessPolicy.shouldRequestAutomaticTrial(action,code,licenseId,version))request.put("autoTrial",true);
         LeaseGate.Binding binding=new LeaseGate.Binding("cashtracker",uid,device.deviceId(),version);
         LeaseGate.Clock before=storage.clock();
         JSONObject response=post(action,request,googleToken,appCheck);

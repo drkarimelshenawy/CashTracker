@@ -10,6 +10,7 @@ import java.util.Map;
 
 /** Pure JVM gate. Never establishes a fresh monotonic anchor from a cached token. */
 public final class LeaseGate {
+    public static final long PERMANENT_COMPAT_EXPIRY=253402300799000L;
     private static final long MAX_OFFLINE = 30L * 24 * 60 * 60 * 1000;
     private final Map<String,PublicKey> trusted;
     private final Parser parser;
@@ -24,7 +25,12 @@ public final class LeaseGate {
     public static final class Claims {
         public final long schema, version, issuedAt, expiresAt, licenseExpiresAt, revision;
         public final String app, uid, deviceId, licenseId, challengeId, tier;
+        public final boolean permanent, automaticTrial;
         public Claims(long schema,String app,String uid,String deviceId,String licenseId,String challengeId,String tier,long version,long issuedAt,long expiresAt,long licenseExpiresAt,long revision){
+            this(schema,app,uid,deviceId,licenseId,challengeId,tier,version,issuedAt,expiresAt,licenseExpiresAt,revision,false,false);
+        }
+        public Claims(long schema,String app,String uid,String deviceId,String licenseId,String challengeId,String tier,long version,long issuedAt,long expiresAt,long licenseExpiresAt,long revision,boolean permanent,boolean automaticTrial){
+            this.permanent=permanent;this.automaticTrial=automaticTrial;
             this.schema=schema;this.app=app;this.uid=uid;this.deviceId=deviceId;this.licenseId=licenseId;this.challengeId=challengeId;this.tier=tier;
             this.version=version;this.issuedAt=issuedAt;this.expiresAt=expiresAt;this.licenseExpiresAt=licenseExpiresAt;this.revision=revision;
         }
@@ -61,6 +67,8 @@ public final class LeaseGate {
         if(!sig.verify(rawToDer(decode(p[2]))))throw new IllegalArgumentException("signature");
         Claims c=parser.claims(new String(decode(p[1]),StandardCharsets.UTF_8));
         if(c.schema!=1||c.revision<1||c.version<1||c.version!=binding.version||!binding.app.equals(c.app)||!binding.uid.equals(c.uid)||!binding.deviceId.equals(c.deviceId)||!valid(c.licenseId,"[A-Za-z0-9_-]{32}")||!valid(c.challengeId,"[A-Za-z0-9_-]{32}")||(!"trial".equals(c.tier)&&!"full".equals(c.tier))||c.issuedAt<=0||c.expiresAt<=c.issuedAt||c.licenseExpiresAt<c.expiresAt||c.expiresAt-c.issuedAt>MAX_OFFLINE)throw new IllegalArgumentException("claims");
+        // These signed display flags can never weaken the time, device or session gate.
+        if(c.permanent&&(!"full".equals(c.tier)||c.licenseExpiresAt!=PERMANENT_COMPAT_EXPIRY)||c.automaticTrial&&(!"trial".equals(c.tier)||c.permanent))throw new IllegalArgumentException("claims");
         return c;
     }
     public Anchor acceptFresh(String token,String expectedChallenge,Binding binding,Clock requestStart,Clock received)throws Exception{
@@ -97,9 +105,10 @@ public final class LeaseGate {
      */
     public static final class DisplayInfo {
         public final String tier;
+        public final boolean permanent,automaticTrial;
         public final long issuedAt,licenseExpiresAt,offlineUntil,estimatedServerTime;
         private DisplayInfo(Claims c,long now){
-            tier=c.tier;issuedAt=c.issuedAt;licenseExpiresAt=c.licenseExpiresAt;offlineUntil=c.expiresAt;estimatedServerTime=now;
+            tier=c.tier;permanent=c.permanent;automaticTrial=c.automaticTrial;issuedAt=c.issuedAt;licenseExpiresAt=c.licenseExpiresAt;offlineUntil=c.expiresAt;estimatedServerTime=now;
         }
         public long remainingMillis(){return Math.max(0L,licenseExpiresAt-estimatedServerTime);}
     }

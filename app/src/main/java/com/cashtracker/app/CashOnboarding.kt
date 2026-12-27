@@ -94,6 +94,7 @@ internal object CashOnboardingPrefs {
     val accountEpoch=account?.let{GoogleAccountSession.vaultSessionEpoch(activity)}
     val canVerify=accountEpoch!=null&&step!=CashOnboardingPolicy.NOTIFICATIONS
     var licensePhase by remember(accountEpoch){mutableStateOf(CashLoginLicensePhase.IDLE)}
+    var trialInfo by remember(accountEpoch){mutableStateOf<com.cashtracker.app.licensing.LeaseGate.DisplayInfo?>(null)}
     var pendingSignature by rememberSaveable(accountEpoch){mutableStateOf<String?>(null)}
     var signatureBusy by remember{mutableStateOf(false)}
     var signaturePickerEpoch by rememberSaveable{mutableStateOf<String?>(null)}
@@ -121,8 +122,10 @@ internal object CashOnboardingPrefs {
         }
         if(GoogleAccountSession.vaultSessionEpoch(activity)!=epoch)return@LaunchedEffect
         if(accepted){
+            trialInfo=withContext(Dispatchers.IO){CashLicenseRuntime.settingsInfo(activity)?.lease?.takeIf{it.automaticTrial}}
+            if(GoogleAccountSession.vaultSessionEpoch(activity)!=epoch)return@LaunchedEffect
             licensePhase=CashLoginLicensePhase.VERIFIED
-            delay(850)
+            delay(if(trialInfo!=null)2000L else 850L)
             licensePhase=if(withContext(Dispatchers.IO){CashLoginVerificationPolicy.verified(epoch,GoogleAccountSession.vaultSessionEpoch(activity),CashLicenseRuntime.active(activity))})
                 CashLoginLicensePhase.ALLOWED else CashLoginLicensePhase.BLOCKED
             if(licensePhase==CashLoginLicensePhase.ALLOWED)CashSyncPrefs.schedule(activity)
@@ -281,7 +284,7 @@ internal object CashOnboardingPrefs {
         Box(Modifier.fillMaxSize(),contentAlignment=Alignment.TopCenter){
             Image(painterResource(R.drawable.ct_mark),"CashTracker",Modifier.padding(top=48.dp).size(72.dp))
         }
-        CashLicenseLoginCheckDialog(licensePhase==CashLoginLicensePhase.VERIFIED)
+        CashLicenseLoginCheckDialog(licensePhase==CashLoginLicensePhase.VERIFIED,trialInfo)
         return
     }
 

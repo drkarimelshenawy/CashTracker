@@ -15,6 +15,10 @@ public final class LicenseAccessPolicy {
             default:return false;
         }
     }
+    /** Only an unbound, code-free activation on the new client may request a free trial. */
+    public static boolean shouldRequestAutomaticTrial(String action,String code,String licenseId,long version){
+        return "activate".equals(action)&&(code==null||code.isEmpty())&&licenseId==null&&version>=13;
+    }
     public static Decision decide(boolean identityCurrent,LeaseGate.Status local,Remote remote){
         if(!identityCurrent)return Decision.NEED_LICENSE;
         if(remote==Remote.AUTHORITATIVE_DENIED)return Decision.REVOKED;

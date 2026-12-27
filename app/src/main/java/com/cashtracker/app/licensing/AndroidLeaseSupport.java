@@ -32,13 +32,16 @@ public final class AndroidLeaseSupport implements LeaseGate.Parser {
     private static long number(JSONObject j,String k)throws Exception{
         Object v=j.get(k);if(!(v instanceof Integer)&&!(v instanceof Long))throw new IllegalArgumentException(k);return ((Number)v).longValue();
     }
+    private static boolean optionalBoolean(JSONObject j,String k)throws Exception{
+        if(!j.has(k))return false;Object v=j.get(k);if(!(v instanceof Boolean))throw new IllegalArgumentException(k);return (Boolean)v;
+    }
     public LeaseGate.Header header(String json)throws Exception{
         JSONObject j=new JSONObject(json);
         return new LeaseGate.Header(text(j,"alg"),text(j,"typ"),text(j,"kid"));
     }
     public LeaseGate.Claims claims(String json)throws Exception{
         JSONObject j=new JSONObject(json);
-        return new LeaseGate.Claims(number(j,"schema"),text(j,"app"),text(j,"uid"),text(j,"deviceId"),text(j,"licenseId"),text(j,"challengeId"),text(j,"tier"),number(j,"version"),number(j,"issuedAt"),number(j,"expiresAt"),number(j,"licenseExpiresAt"),number(j,"revision"));
+        return new LeaseGate.Claims(number(j,"schema"),text(j,"app"),text(j,"uid"),text(j,"deviceId"),text(j,"licenseId"),text(j,"challengeId"),text(j,"tier"),number(j,"version"),number(j,"issuedAt"),number(j,"expiresAt"),number(j,"licenseExpiresAt"),number(j,"revision"),optionalBoolean(j,"permanent"),optionalBoolean(j,"autoTrial"));
     }
     public LeaseGate.Clock clock(){
         long boot=-1;

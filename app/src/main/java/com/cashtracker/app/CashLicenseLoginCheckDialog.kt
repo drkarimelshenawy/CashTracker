@@ -17,11 +17,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.cashtracker.app.licensing.LeaseGate
 
 internal enum class CashLoginLicensePhase { IDLE, CHECKING, VERIFIED, ALLOWED, BLOCKED }
 
 /** Presentation only. VERIFIED is emitted only by the caller after a valid signed lease exists. */
-@Composable internal fun CashLicenseLoginCheckDialog(verified:Boolean){
+@Composable internal fun CashLicenseLoginCheckDialog(verified:Boolean,trialInfo:LeaseGate.DisplayInfo?=null){
+    val trial=trialInfo?.takeIf{verified&&it.automaticTrial}
     val colors=MaterialTheme.colorScheme
     Dialog(onDismissRequest={},properties=DialogProperties(dismissOnBackPress=false,dismissOnClickOutside=false)){
         Surface(shape=RoundedCornerShape(24.dp),color=colors.surface){
@@ -38,13 +40,29 @@ internal enum class CashLoginLicensePhase { IDLE, CHECKING, VERIFIED, ALLOWED, B
                         }else CircularProgressIndicator(Modifier.size(44.dp),strokeWidth=4.dp,color=colors.primary)
                     }
                 }
-                Text(if(verified)"حسابك مصرّح له بالدخول" else "جارٍ التحقق من الحساب",style=MaterialTheme.typography.titleLarge,textAlign=TextAlign.Center)
-                Text(if(verified)"تم التحقق من صلاحية الترخيص بنجاح." else "نتأكد من صلاحية الترخيص والجهاز.",
+                Text(if(trial!=null)"حسابك مؤهل للتجربة المجانية" else if(verified)"حسابك مصرّح له بالدخول" else "جارٍ التحقق من الحساب",style=MaterialTheme.typography.titleLarge,textAlign=TextAlign.Center)
+                Text(if(trial!=null)"تم تفعيل تجربتك المجانية بنجاح. كل وظائف التطبيق متاحة." else if(verified)"تم التحقق من صلاحية الترخيص بنجاح." else "نتأكد من صلاحية الترخيص والجهاز.",
                     style=MaterialTheme.typography.bodySmall,textAlign=TextAlign.Center,color=colors.onSurfaceVariant)
+                if(trial!=null){
+                    Surface(shape=RoundedCornerShape(12.dp),color=colors.primaryContainer){
+                        Text("متبقي "+licenseTrialRemaining(trial.remainingMillis()),Modifier.padding(horizontal=12.dp,vertical=4.dp),style=MaterialTheme.typography.labelLarge,color=colors.onPrimaryContainer)
+                    }
+                }
                 if(verified)LinearProgressIndicator(progress={1f},modifier=Modifier.fillMaxWidth())
                 else LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(if(verified)"جارٍ فتح التطبيق" else "يرجى الانتظار لحظات",style=MaterialTheme.typography.labelMedium,color=if(verified)colors.primary else colors.onSurfaceVariant)
             }
         }
     }
+}
+
+/** Round the displayed trial time up to the nearest minute, never extend the signed deadline. */
+internal fun licenseTrialRemaining(millis:Long):String{
+    if(millis<=0)return "انتهت الصلاحية"
+    val rounded=((millis+59999L)/60000L)*60000L
+    if(rounded%86400000L==0L){
+        val days=rounded/86400000L
+        return when(days){1L->"يوم واحد";2L->"يومان";in 3L..10L->"$days أيام";else->"$days يومًا"}
+    }
+    return licenseRemaining(rounded)
 }
