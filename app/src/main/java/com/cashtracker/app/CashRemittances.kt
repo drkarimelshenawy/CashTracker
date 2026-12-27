@@ -84,7 +84,8 @@ internal fun parseRemittanceAmount(input:String):BigDecimal? {
     val divider=Color(0xFF476177)
     Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),colors=CardDefaults.cardColors(containerColor=Color(0xFF102D43),contentColor=Color.White)){
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp)){
-            val stacked=maxWidth<235.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f
+            val availableWidth=maxWidth
+            val stacked=availableWidth<235.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f
             Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
                 if(report&&!stacked){
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
@@ -119,7 +120,7 @@ internal fun parseRemittanceAmount(input:String):BigDecimal? {
                     // Use the existing per-sheet pending total; surplus on one sheet must not cover another.
                     val fraction=(t.collected-t.pending).divide(t.collected,4,RoundingMode.HALF_UP).toFloat().coerceIn(0f,1f)
                     val label="تغطية التحصيل بالتوريد "+(fraction*100).toInt()+"%"
-                    if(stacked||maxWidth<295.dp){
+                    if(stacked||availableWidth<295.dp){
                         Text(label,style=MaterialTheme.typography.labelSmall,color=light)
                         LinearProgressIndicator(progress={fraction},modifier=Modifier.fillMaxWidth().height(4.dp),color=green,trackColor=divider)
                     }else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
