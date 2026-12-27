@@ -76,6 +76,32 @@ import kotlinx.coroutines.withContext
     val navy=Color(0xFF112F43)
     val green=if(dark) colors.primary else Color(0xFF00844F)
     val muted=colors.onSurfaceVariant
+    // An account which was already signed in can reach this screen after an
+    // app upgrade (the old lease is build-bound) or offline expiry. Try once
+    // for the verified session before asking for a code; never grant access
+    // unless the runtime validates a fresh signed lease.
+    val accountEpoch=account?.let{GoogleAccountSession.vaultSessionEpoch(activity)}
+    LaunchedEffect(accountEpoch,ready){
+        val epoch=accountEpoch?:return@LaunchedEffect
+        if(!ready||presentation.warning||busy)return@LaunchedEffect
+        busy=true
+        try {
+            val accepted=withContext(Dispatchers.IO){
+                runCatching{
+                    if(GoogleAccountSession.vaultSessionEpoch(activity)!=epoch)return@runCatching false
+                    if(!CashLicenseRuntime.active(activity))CashLicenseRuntime.authorize(activity,"")
+                    CashLoginVerificationPolicy.verified(epoch,GoogleAccountSession.vaultSessionEpoch(activity),CashLicenseRuntime.active(activity))
+                }.getOrDefault(false)
+            }
+            if(GoogleAccountSession.vaultSessionEpoch(activity)!=epoch)return@LaunchedEffect
+            if(accepted){
+                verified=true
+                CashSyncPrefs.schedule(activity)
+                delay(450)
+                onChanged()
+            }
+        } finally { busy=false }
+    }
     if(leave!=null){
         val changing=leave=="change"
         AlertDialog(onDismissRequest={if(!busy)leave=null},
